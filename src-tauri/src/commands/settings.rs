@@ -1,4 +1,5 @@
 use tauri::State;
+use tauri::Manager;
 use std::collections::HashMap;
 use std::sync::Arc;
 use crate::db::Database;
@@ -16,6 +17,7 @@ pub fn get_settings(db: State<'_, Arc<Database>>) -> Result<HashMap<String, Stri
 
 #[tauri::command]
 pub fn set_setting(
+    app: tauri::AppHandle,
     db: State<'_, Arc<Database>>,
     key: String,
     value: String,
@@ -24,7 +26,19 @@ pub fn set_setting(
         // 只记键名不记值：值是 JSON 串，落进日志既冗长又可能被用户当成配置泄露。
         log::warn!("[settings] set_setting('{}') failed: {}", key, e);
         e.to_string()
-    })
+    })?;
+
+    // Win32 拖拽钩子跑在原生回调里、读不到库，需要把开关镜像过去。
+    crate::window_bounds::on_setting_changed(&key, &value);
+
+    // 重新打开「限制在屏幕内」时立刻把停在屏幕外的行情条拉回来 —— 否则开关
+    // 看起来没生效，要等用户下一次拖动或重新显示行情条。
+    if key == crate::db::keys::TICKER_KEEP_IN_SCREEN && value != "0" {
+        if let Some(window) = app.get_webview_window("ticker") {
+            crate::window_bounds::clamp_and_save(&window, &db);
+        }
+    }
+    Ok(())
 }
 
 /// 设置老板键（设置页 → 通用）。空串表示取消。

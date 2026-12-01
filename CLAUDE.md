@@ -207,6 +207,7 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 | `ticker_items_per_page` | `2` | 每屏条数 1–10（预设到 4 + 自定义）；上限也就是行情条最大高度 |
 | `ticker_chart_mode` | `off` | 迷你分时线开关：`off`/`on`，默认关；旧值 `price`/`limit`/`both` 按开处理 |
 | `ticker_chart_style` | `axis` | `axis` 带 x 轴线与刻度 / `plain` 纯曲线；高度固定 30px，切换不跳 |
+| `ticker_keep_in_screen` | `1` | 行情条是否限制在显示器工作区内；关闭后允许拖出屏幕边缘（半隐藏/完全移出），位置照常记住。缺键按开处理 |
 | `watchlist_columns` | 全部 8 列 | JSON 数组，顺序即列顺序，不含 `ticker_enabled` |
 | `watchlist_default_sort` | `""` | JSON `{key, order}`，空 = 不自排 |
 | `color_scheme` | `cn` | `cn` 红涨绿跌 / `us` 反过来 |
@@ -226,7 +227,7 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 
 主窗口的 `window_x`/`window_y`/`window_width`/`window_height` 在移动/缩放/关闭时写入 `settings`，下次启动按显示器边界校验后恢复。
 
-行情条位置存 `ticker_x`/`ticker_y`（物理像素），由 [window_bounds.rs](src-tauri/src/window_bounds.rs) 单点管理：边界是**显示器工作区并集**（已扣除 Windows 任务栏 / macOS 菜单栏与 Dock / Linux 面板），判定是窗口矩形被并集完整覆盖，因此允许骑在相邻显示器交界上、但整条不会出界；混合 DPI 下按目标显示器的缩放换算物理尺寸。恢复入口只有 `restore_ticker_position`（启动、显示、拔屏后下次显示；应用没有热插拔监听）；Windows 拖拽在 `WM_MOVING` 实时修正，macOS/Linux 在停止移动 200ms 后钳制，`Resized` 走同一套兜底（高度增长不会钻进任务栏）。原生 Wayland 无法设置窗口位置，钳制退化为 no-op。**不要**再按 `primary_monitor()` 或显示器矩形另写一份边界判断 —— 负坐标扩展屏与任务栏遮挡都会漏掉。
+行情条位置存 `ticker_x`/`ticker_y`（物理像素），由 [window_bounds.rs](src-tauri/src/window_bounds.rs) 单点管理：边界是**显示器工作区并集**（已扣除 Windows 任务栏 / macOS 菜单栏与 Dock / Linux 面板），判定是窗口矩形被并集完整覆盖，因此允许骑在相邻显示器交界上、但整条不会出界；混合 DPI 下按目标显示器的缩放换算物理尺寸。设置 `ticker_keep_in_screen` 关闭时，恢复与拖拽都不再钳制（位置仍照常落库），只在缺存档时落到主屏右下角；Win32 的 `WM_MOVING` 钩子靠 `MOVE_CLAMP_ENABLED` 随手设置切开关，因为原生回调里不能查库。恢复入口只有 `restore_ticker_position`（启动、显示、拔屏后下次显示；应用没有热插拔监听）；Windows 拖拽在 `WM_MOVING` 实时修正，macOS/Linux 在停止移动 200ms 后钳制，`Resized` 走同一套兜底（高度增长不会钻进任务栏）。原生 Wayland 无法设置窗口位置，钳制退化为 no-op。**不要**再按 `primary_monitor()` 或显示器矩形另写一份边界判断 —— 负坐标扩展屏与任务栏遮挡都会漏掉。
 
 ### 官网（`website/`）
 

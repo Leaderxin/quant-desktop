@@ -193,6 +193,30 @@ function rowTone(pct: string): 'up' | 'down' {
         </SettingsRow>
 
         <SettingsRow
+          title="点击唤醒主界面"
+          description="开启时点击行情条会叫出主界面；关闭后它只是纯展示，恢复主界面走托盘或老板键"
+        >
+          <NSwitch
+            size="small"
+            :value="settings.tickerClickWakes"
+            aria-label="点击行情条唤醒主界面"
+            @update:value="settings.setTickerClickWakes($event)"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          title="限制在屏幕内"
+          description="开启时行情条始终留在显示器工作区内，任务栏与 Dock 也遮不住它；关闭后可以拖出屏幕边缘（例如只露出一半），位置同样会记住"
+        >
+          <NSwitch
+            size="small"
+            :value="settings.tickerKeepInScreen"
+            aria-label="限制行情条在屏幕内"
+            @update:value="settings.setTickerKeepInScreen($event)"
+          />
+        </SettingsRow>
+
+        <SettingsRow
           title="迷你分时线"
           description="在每行行情右侧画一段当日分时走势（09:30–15:00）；关闭后行情条恢复紧凑高度。"
         >
@@ -214,18 +238,6 @@ function rowTone(pct: string): 'up' | 'down' {
             :options="chartStyleOptions"
             label="迷你分时线画法"
             @update:model-value="settings.setTickerChartStyle($event)"
-          />
-        </SettingsRow>
-
-        <SettingsRow
-          title="点击唤醒主界面"
-          description="开启时点击行情条会叫出主界面；关闭后它只是纯展示，恢复主界面走托盘或老板键"
-        >
-          <NSwitch
-            size="small"
-            :value="settings.tickerClickWakes"
-            aria-label="点击行情条唤醒主界面"
-            @update:value="settings.setTickerClickWakes($event)"
           />
         </SettingsRow>
 

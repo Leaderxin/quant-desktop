@@ -35,6 +35,11 @@ pub mod keys {
     pub const TICKER_CHART_MODE: &str = "ticker_chart_mode";
     /// 行情条迷你分时线的画法：axis（带 x 轴线与刻度）/ plain（只有虚线与曲线）。
     pub const TICKER_CHART_STYLE: &str = "ticker_chart_style";
+    /// 行情条是否限制在显示器工作区内（默认 "1"）。
+    ///
+    /// 关闭后允许拖到屏幕外（例如只露出一半），位置照常落库；启动/显示时
+    /// 也不再钳制存档。见 `crate::window_bounds`。
+    pub const TICKER_KEEP_IN_SCREEN: &str = "ticker_keep_in_screen";
     pub const WATCHLIST_COLUMNS: &str = "watchlist_columns";
     pub const WATCHLIST_DEFAULT_SORT: &str = "watchlist_default_sort";
     pub const COLOR_SCHEME: &str = "color_scheme";
@@ -374,6 +379,9 @@ impl Database {
         // 行情条分时线的画法。默认带 x 轴线与刻度：格子只有 88px 宽，没有轴线时
         // 「横轴是一整个交易日」只能靠午间那段断口猜。
         (keys::TICKER_CHART_STYLE, "axis"),
+        // 默认限制在屏幕内：这是 1.7.2 起的行为，也是「不会拖丢」的兜底。
+        // 关闭后允许把行情条拖出工作区（半隐藏/完全移出），位置照常记住。
+        (keys::TICKER_KEEP_IN_SCREEN, "1"),
         // 自选列表
         (keys::WATCHLIST_COLUMNS, DEFAULT_WATCHLIST_COLUMNS_JSON),
         (keys::WATCHLIST_DEFAULT_SORT, ""),
@@ -1905,6 +1913,7 @@ mod tests {
                 "ticker_items_per_page",
                 "ticker_chart_mode",
                 "ticker_chart_style",
+                "ticker_keep_in_screen",
                 "watchlist_columns",
                 "watchlist_default_sort",
                 "color_scheme",
@@ -1947,6 +1956,7 @@ mod tests {
             keys::TICKER_VISIBLE,
             keys::TICKER_TRANSPARENT,
             keys::TICKER_CLICK_WAKES,
+            keys::TICKER_KEEP_IN_SCREEN,
         ] {
             let v = Database::DEFAULT_SETTINGS
                 .iter()

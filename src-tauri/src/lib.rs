@@ -927,7 +927,7 @@ pub fn run() {
                 window_bounds::spawn_settle_worker(ticker.clone(), db.clone());
 
                 #[cfg(target_os = "windows")]
-                window_bounds::install_move_clamp(&ticker);
+                window_bounds::install_move_clamp(&ticker, &db);
 
                 // Restore visibility from last session (config starts hidden).
                 // Default to visible unless the user explicitly hid the ticker.

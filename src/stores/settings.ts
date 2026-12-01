@@ -105,6 +105,10 @@ export const useSettingsStore = defineStore('settings', () => {
       clampTickerItems,
     ));
 
+  /** 行情条是否限制在显示器工作区内。默认开 —— 与后端 `keep_in_screen` 的缺键口径一致。 */
+  const tickerKeepInScreen = computed(() =>
+    parseBool(settings.value['ticker_keep_in_screen'], true));
+
   /** 行情条迷你分时线：开 / 关。 */
   const tickerChartEnabled = computed(() =>
     parseTickerChartEnabled(settings.value['ticker_chart_mode']));
@@ -214,6 +218,10 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function setTickerItemsPerPage(n: number) {
     await setSetting('ticker_items_per_page', String(clampTickerItems(n)));
+  }
+
+  async function setTickerKeepInScreen(v: boolean) {
+    await setSetting('ticker_keep_in_screen', v ? '1' : '0');
   }
 
   async function setTickerChartEnabled(enabled: boolean) {
@@ -371,13 +379,14 @@ export const useSettingsStore = defineStore('settings', () => {
     indexCodes, marketOverviewVisible, sectorTopN, tickerVisible, tickerTransparent,
     tickerClickWakes,
     tickerItemsPerPage, tickerChartEnabled, tickerChartStyle, watchlistColumns, watchlistDefaultSort,
+    tickerKeepInScreen,
     colorScheme, bossKey,
     // 动作
     fetchSettings, setSetting, switchDatasource, setThemeMode, toggleAutoLaunch,
     applyColorScheme, applyRemoteSetting,
     setIndexCodes, setMarketOverviewVisible, setSectorTopN, setTickerVisible,
     setTickerTransparent, setTickerClickWakes, setTickerItemsPerPage, setTickerChartEnabled,
-    setTickerChartStyle,
+    setTickerChartStyle, setTickerKeepInScreen,
     setWatchlistColumns,
     setWatchlistDefaultSort, setColorScheme, setBossKey,
   };

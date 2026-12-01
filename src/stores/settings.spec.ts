@@ -196,6 +196,31 @@ describe('派生配置的解析与兜底', () => {
     });
   });
 
+  it('ticker_keep_in_screen 默认开，只有 "0" 关闭，坏值按默认', async () => {
+    expect((await load({})).tickerKeepInScreen).toBe(true);
+    expect((await load({ ticker_keep_in_screen: '1' })).tickerKeepInScreen).toBe(true);
+    expect((await load({ ticker_keep_in_screen: '0' })).tickerKeepInScreen).toBe(false);
+    expect((await load({ ticker_keep_in_screen: 'bogus' })).tickerKeepInScreen).toBe(true);
+  });
+
+  it('setTickerKeepInScreen 写 0/1 并广播到行情条', async () => {
+    const store = await load({});
+    invokeMock.mockResolvedValueOnce(undefined);
+    emitMock.mockClear();
+
+    await store.setTickerKeepInScreen(false);
+
+    expect(invokeMock).toHaveBeenCalledWith('set_setting', {
+      key: 'ticker_keep_in_screen',
+      value: '0',
+    });
+    expect(store.tickerKeepInScreen).toBe(false);
+    expect(emitMock).toHaveBeenCalledWith('settings-changed', {
+      key: 'ticker_keep_in_screen',
+      value: '0',
+    });
+  });
+
   it('布尔型设置只认 "1"/"0"，缺键时取各自默认值', async () => {
     const store = await load({
       market_overview_visible: '0',
