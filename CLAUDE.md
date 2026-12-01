@@ -77,7 +77,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 
 三个必须单点实现的窗口 helper（托盘与设置页共用，各写一份必漂）：
 
-- `set_ticker_visible(app, db, visible)`：显示时依次 show → 置顶 / 隐藏任务栏 / `WS_EX_TOOLWINDOW` / 还原位置，并持久化 `ticker_visible`。**顺序不能反**：Windows 的 `set_skip_taskbar` 走 `ITaskbarList::DeleteTab`，窗口必须已经真正显示过才生效。
+- `set_ticker_visible(app, db, visible)`：显示时依次 show → 置顶 / 隐藏任务栏 / `WS_EX_TOOLWINDOW` / 还原位置，并持久化 `ticker_visible`。**顺序不能反**：`set_skip_taskbar` 走 `ITaskbarList::DeleteTab`，窗口必须已经真正显示过才生效；`WS_EX_TOOLWINDOW` 也必须在 show/置顶之后 —— tao 每次改窗口标志都会按自己的 flag 集合重写 `GWL_EXSTYLE`，先加的会被抹掉，建窗时带的 `WS_EX_APPWINDOW` 也要一并清掉。漏掉这层的症状不是启动时能看出来，而是 Explorer 重启后行情条回到任务栏、还能被右键「关闭窗口」连带关掉。
 - `set_ticker_size(window, w, h)`：**行情条所有改尺寸的路径都必须走它**（启动、`set_ticker_visible`、前端按内容量出的高度）。三步都有坑：先清 min/max 提示（Linux/GTK 会把非 resizable 窗口的提示钉成建窗时的值，不清就收不回内容高度，底部永久多一截）→ 改尺寸 → 把新尺寸钉回 min/max（WM 见 min==max 才不给缩放手柄；只靠 `set_resizable(false)` 挡不住 GNOME/Mutter 的缩放手势）。前端因此**没有** `core:window:allow-set-size` 权限，绕过命令改不动尺寸。
 - `show_main_window(app)`：`show()` 之后必须 `unminimize()` —— Windows 的 `SW_SHOW` 不会退出最小化，用户只看到任务栏图标闪一下。托盘左键还要判 `is_minimized()`：最小化窗口在 Win32 眼里仍是 `WS_VISIBLE`，只判 `is_visible()` 会把想叫回来的窗口又藏起来。托盘的「设置」在显示窗口后还要 `emit("open-settings")`（webview 常驻，隐藏时也收得到）。
 - `set_app_theme(app, theme)`：参数是**模式**（`dark`/`light`/`system`），不是解析后的主题。`system` 在 Windows/macOS 必须传 `None` 给 tao，否则会钉死 `prefers-color-scheme`；**Linux 例外**：tao 把 `None` 实现成强制浅色，必须先用 `linux_portal_theme()` 读 portal 再 `set_theme(Some(...))`，先解 pin 会闪白（机制与 #37 见代码注释）。启动那次必须先于 `main.show()`；只作用于 `main`。

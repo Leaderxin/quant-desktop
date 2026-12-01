@@ -35,6 +35,10 @@ mod windows_util {
 
     const GWL_EXSTYLE: i32 = -20;
     const WS_EX_TOOLWINDOW: isize = 0x80;
+    /// tao 在建窗时给所有顶层窗口（Parent::None）都置了这个位
+    /// （`WindowFlags::ON_TASKBAR`），`skip_taskbar` 只删任务栏标签、
+    /// 不清它。留着它会与 TOOLWINDOW 冲突，所以下面一并清掉。
+    const WS_EX_APPWINDOW: isize = 0x40000;
 
     const SWP_NOMOVE: u32 = 0x0002;
     const SWP_NOSIZE: u32 = 0x0001;
@@ -56,8 +60,8 @@ mod windows_util {
         ) -> i32;
     }
 
-    /// Set WS_EX_TOOLWINDOW on a window identified by its raw HWND.
-    /// Idempotent — skips if the style is already set.
+    /// Set WS_EX_TOOLWINDOW (and clear WS_EX_APPWINDOW) on a window identified
+    /// by its raw HWND. Idempotent — skips if the style is already right.
     pub unsafe fn set_tool_window(hwnd: isize) {
         let hwnd_ptr = hwnd as HWND;
         let ex_style = GetWindowLongPtrW(hwnd_ptr, GWL_EXSTYLE);
@@ -65,10 +69,11 @@ mod windows_util {
             log::warn!("[ticker] GetWindowLongPtrW returned 0 — skipping WS_EX_TOOLWINDOW");
             return;
         }
-        if ex_style & WS_EX_TOOLWINDOW != 0 {
+        let desired = (ex_style & !WS_EX_APPWINDOW) | WS_EX_TOOLWINDOW;
+        if ex_style == desired {
             return; // already applied
         }
-        SetWindowLongPtrW(hwnd_ptr, GWL_EXSTYLE, ex_style | WS_EX_TOOLWINDOW);
+        SetWindowLongPtrW(hwnd_ptr, GWL_EXSTYLE, desired);
         SetWindowPos(
             hwnd_ptr,
             std::ptr::null_mut(),
@@ -81,6 +86,13 @@ mod windows_util {
 
 /// Apply WS_EX_TOOLWINDOW to a Tauri window so it stays hidden from the
 /// Windows taskbar even after Explorer restarts.  No-op on non-Windows.
+///
+/// **必须在 `show()`/`hide()`/`set_always_on_top()` 等改变窗口标志的调用之后
+/// 执行**：tao 的 `WindowFlags::apply_diff` 会用自己那份 flag 集合重写整个
+/// `GWL_EXSTYLE`，既抹掉这里加的 WS_EX_TOOLWINDOW，又把建窗时的
+/// WS_EX_APPWINDOW 写回来。启动路径曾经把本函数放在 `show()` 之前，结果
+/// 每次启动都悄悄丢失工具窗口样式 —— 平时看不出来，Explorer 重启后行情条
+/// 就回到任务栏里，还能被右键「关闭窗口」连带关掉。
 fn apply_tool_window_style(window: &tauri::WebviewWindow) {
     #[cfg(target_os = "windows")]
     {
@@ -332,7 +344,9 @@ fn saved_ticker_height(db: &Database) -> u32 {
 /// 或出现在屏幕外)在改动另一处时根本看不出来。
 ///
 /// 顺序有依赖:Windows 上 `set_skip_taskbar` 走 ITaskbarList::DeleteTab，
-/// 要求窗口已经真正显示过才生效，所以必须先 show 再设这个属性。
+/// 要求窗口已经真正显示过才生效；`apply_tool_window_style` 又必须在
+/// show/置顶之后（tao 改窗口标志时会重写 GWL_EXSTYLE），所以这两步都放在
+/// 所有窗口标志调整之后。
 pub fn set_ticker_visible(
     app: &tauri::AppHandle,
     db: &Database,
@@ -915,12 +929,6 @@ pub fn run() {
                 #[cfg(target_os = "windows")]
                 window_bounds::install_move_clamp(&ticker);
 
-                // Remove ticker from taskbar at both levels:
-                //   set_skip_taskbar  → ITaskbarList::DeleteTab (immediate, one-shot)
-                //   apply_tool_window → WS_EX_TOOLWINDOW (survives Explorer restart)
-                let _ = ticker.set_skip_taskbar(true);
-                apply_tool_window_style(&ticker);
-
                 // Restore visibility from last session (config starts hidden).
                 // Default to visible unless the user explicitly hid the ticker.
                 let ticker_hidden = db
@@ -934,6 +942,19 @@ pub fn run() {
                 } else {
                     let _ = ticker.show();
                 }
+
+                // Remove ticker from taskbar at both levels:
+                //   set_skip_taskbar  → ITaskbarList::DeleteTab (immediate, one-shot)
+                //   apply_tool_window → WS_EX_TOOLWINDOW (survives Explorer restart)
+                //
+                // 顺序不能反：`show()`/`hide()` 会让 tao 重写 GWL_EXSTYLE，
+                // 把新增的工具窗口样式抹掉（见 apply_tool_window_style 的注释）；
+                // 而 set_skip_taskbar 走 DeleteTab，要求窗口已经显示过才有效。
+                // 所以两句都排在可见性恢复之后。
+                if !ticker_hidden {
+                    let _ = ticker.set_skip_taskbar(true);
+                }
+                apply_tool_window_style(&ticker);
             }
 
             // 老板键：库里存了值才注册。放在窗口都就绪之后，让「按下去要藏的
