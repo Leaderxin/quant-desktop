@@ -49,16 +49,21 @@ fn read_saved_position(db: &Database) -> Option<(i32, i32)> {
     Some((x.parse().ok()?, y.parse().ok()?))
 }
 
+/// 设置值解析：只有 "0" 关闭，缺键与坏值都按开启。
+///
+/// 拆出来是为了能测「缺键」这一条 —— `Database::open` 会用 `init_defaults`
+/// 把新键写进库，直接拿库测永远走不到 `None` 分支。
+fn keep_in_screen_value(raw: Option<&str>) -> bool {
+    raw.map(|v| v != "0").unwrap_or(true)
+}
+
 /// 是否把行情条限制在工作区内（设置项 `ticker_keep_in_screen`）。
 ///
 /// 缺键/坏值按「限制」处理：这是 1.7.2 起的默认行为，不能让旧库因为读不到
 /// 这个新键而突然允许把行情条拖丢。前端 `parseBool(..., true)` 的口径一致。
 pub(crate) fn keep_in_screen(db: &Database) -> bool {
-    db.get_setting(keys::TICKER_KEEP_IN_SCREEN)
-        .ok()
-        .flatten()
-        .map(|v| v != "0")
-        .unwrap_or(true)
+    let raw = db.get_setting(keys::TICKER_KEEP_IN_SCREEN).ok().flatten();
+    keep_in_screen_value(raw.as_deref())
 }
 
 /// Win32 拖拽钩子的运行时开关。
@@ -887,19 +892,22 @@ mod tests {
     }
 
     #[test]
-    fn keep_in_screen_defaults_on_and_only_zero_disables_it() {
+    fn keep_in_screen_defaults_on_when_key_is_missing_or_bad() {
+        // `Database::open` 会通过 init_defaults 写入默认值，所以缺键分支只能
+        // 直接测解析函数，不能拿库测。
+        assert!(keep_in_screen_value(None), "缺键（1.7.3 之前的老库）按限制处理");
+        assert!(keep_in_screen_value(Some("1")));
+        assert!(!keep_in_screen_value(Some("0")));
+        assert!(keep_in_screen_value(Some("bogus")), "坏值退回默认的「限制」");
+    }
+
+    #[test]
+    fn keep_in_screen_reads_the_setting_from_db() {
         let (dir, db) = temp_db("keep-in-screen");
-        assert!(keep_in_screen(&db), "缺键按限制处理，旧库不会突然允许拖丢");
+        assert!(keep_in_screen(&db), "默认值 \"1\" = 限制");
 
         db.set_setting(keys::TICKER_KEEP_IN_SCREEN, "0").unwrap();
         assert!(!keep_in_screen(&db));
-
-        db.set_setting(keys::TICKER_KEEP_IN_SCREEN, "1").unwrap();
-        assert!(keep_in_screen(&db));
-
-        // 坏值退回默认的「限制」，与前端 parseBool(..., true) 一致
-        db.set_setting(keys::TICKER_KEEP_IN_SCREEN, "bogus").unwrap();
-        assert!(keep_in_screen(&db));
 
         drop(db);
         std::fs::remove_dir_all(&dir).ok();
