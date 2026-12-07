@@ -49,6 +49,49 @@ fn read_saved_position(db: &Database) -> Option<(i32, i32)> {
     Some((x.parse().ok()?, y.parse().ok()?))
 }
 
+/// 设置值解析：只有 "0" 关闭，缺键与坏值都按开启。
+///
+/// 拆出来是为了能测「缺键」这一条 —— `Database::open` 会用 `init_defaults`
+/// 把新键写进库，直接拿库测永远走不到 `None` 分支。
+fn keep_in_screen_value(raw: Option<&str>) -> bool {
+    raw.map(|v| v != "0").unwrap_or(true)
+}
+
+/// 是否把行情条限制在工作区内（设置项 `ticker_keep_in_screen`）。
+///
+/// 缺键/坏值按「限制」处理：这是 1.7.2 起的默认行为，不能让旧库因为读不到
+/// 这个新键而突然允许把行情条拖丢。前端 `parseBool(..., true)` 的口径一致。
+pub(crate) fn keep_in_screen(db: &Database) -> bool {
+    let raw = db.get_setting(keys::TICKER_KEEP_IN_SCREEN).ok().flatten();
+    keep_in_screen_value(raw.as_deref())
+}
+
+/// Win32 拖拽钩子的运行时开关。
+///
+/// 钩子跑在 UI 线程的模态移动循环里、每帧触发，不能在里面查 SQLite；启动时由
+/// `install_move_clamp` 写入，设置变更时由 `on_setting_changed` 同步。
+#[cfg(target_os = "windows")]
+static MOVE_CLAMP_ENABLED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(true);
+
+/// 设置变更时的运行时同步。
+///
+/// 只有 Win32 拖拽钩子需要镜像（它读不到库）；启动/显示时的恢复与去抖落库都
+/// 直接读库，非 Windows 平台这里因此是空操作。
+pub(crate) fn on_setting_changed(key: &str, value: &str) {
+    #[cfg(target_os = "windows")]
+    if key == keys::TICKER_KEEP_IN_SCREEN {
+        MOVE_CLAMP_ENABLED.store(
+            value != "0",
+            std::sync::atomic::Ordering::Relaxed,
+        );
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = (key, value);
+    }
+}
+
 fn save_position(db: &Database, pos: (i32, i32)) {
     if let Err(e) = db.set_setting(keys::TICKER_X, &pos.0.to_string()) {
         log::warn!("[bounds] 保存 ticker_x 失败: {e}");
@@ -99,13 +142,21 @@ fn axis_distance(value: i64, lo: i64, hi: i64) -> i64 {
 
 /// 恢复目标：优先钳制存档；没有存档或存档不可用时退回主屏工作区右下角。
 ///
-/// 拆成纯函数是为了可测：这是 `restore_ticker_position` 里唯一的决策分支。
+/// `keep_in_screen == false` 时原样恢复存档（允许停在屏幕外），没有存档才走
+/// 默认右下角。拆成纯函数是为了可测：这是 `restore_ticker_position` 里唯一的
+/// 决策分支。
 fn resolve_restore_target(
     saved: Option<(i32, i32)>,
     size: (u32, u32),
     areas: &[WorkArea],
     primary: Option<WorkArea>,
+    keep_in_screen: bool,
 ) -> Option<(i32, i32)> {
+    if !keep_in_screen {
+        if let Some(pos) = saved {
+            return Some(pos);
+        }
+    }
     if areas.is_empty() {
         return None;
     }
@@ -128,13 +179,16 @@ pub(crate) fn restore_ticker_position(
     db: &Database,
     logical_height: u32,
 ) {
+    let saved = read_saved_position(db);
+    let keep = keep_in_screen(db);
+
     let areas = work_areas(window);
-    if areas.is_empty() {
+    // 关闭「限制在屏幕内」且已有存档时，不需要工作区信息也能恢复 —— 存档
+    // 本身就是物理坐标，原样设回去即可。只有缺存档、要算默认右下角时才依赖显示器。
+    if areas.is_empty() && (keep || saved.is_none()) {
         log::warn!("[bounds] 读不到显示器信息，保持行情条当前位置");
         return;
     }
-
-    let saved = read_saved_position(db);
 
     // 物理尺寸必须按「目标显示器」的缩放算：启动时窗口还在默认位置（通常是
     // 主屏），用 window.scale_factor() 会把 220 逻辑像素按错误的 DPI 折算，
@@ -168,7 +222,7 @@ pub(crate) fn restore_ticker_position(
         .ok()
         .flatten()
         .map(|m| work_area_of(&m));
-    let Some(target) = resolve_restore_target(saved, size, &areas, primary) else {
+    let Some(target) = resolve_restore_target(saved, size, &areas, primary, keep) else {
         return;
     };
 
@@ -188,20 +242,26 @@ pub(crate) fn restore_ticker_position(
 
 /// 把当前窗口钳回工作区并落库；返回落库后的位置。幂等。
 ///
+/// 关闭「限制在屏幕内」时不做钳制，但仍保存当前位置 —— 允许拖出屏幕不等于
+/// 不记忆位置，否则每次重启都会跳回默认右下角。
+///
 /// 保存前先读库比较，避免「钳制触发 Moved → 再钳制」这轮重复写。
 pub(crate) fn clamp_and_save(
     window: &tauri::WebviewWindow,
     db: &Database,
 ) -> Option<(i32, i32)> {
     let pos = window.outer_position().ok()?;
-    let size = window.outer_size().ok()?;
-    let areas = work_areas(window);
-    if areas.is_empty() {
-        return None;
-    }
-
     let current = (pos.x, pos.y);
-    let target = clamp_rect(current, (size.width, size.height), &areas)?;
+    let target = if keep_in_screen(db) {
+        let size = window.outer_size().ok()?;
+        let areas = work_areas(window);
+        if areas.is_empty() {
+            return None;
+        }
+        clamp_rect(current, (size.width, size.height), &areas)?
+    } else {
+        current
+    };
     if target != current {
         if let Err(e) = window.set_position(tauri::PhysicalPosition::new(target.0, target.1)) {
             log::warn!("[bounds] 钳制行情条位置失败: {e}");
@@ -465,9 +525,10 @@ pub(crate) fn spawn_settle_worker(window: tauri::WebviewWindow, db: Arc<Database
 ///
 /// 只在 Windows 编译。Windows 的任务栏是 topmost 且行情条刻意不抢焦点，
 /// 靠 z 序压不过它，所以拖到任务栏附近时必须实时停住，不能等松手再弹回。
+/// 设置里关掉「限制在屏幕内」后钩子保留但不再修正（见 `MOVE_CLAMP_ENABLED`）。
 #[cfg(target_os = "windows")]
-pub(crate) fn install_move_clamp(window: &tauri::WebviewWindow) {
-    win32::install(window);
+pub(crate) fn install_move_clamp(window: &tauri::WebviewWindow, db: &Database) {
+    win32::install(window, keep_in_screen(db));
 }
 
 #[cfg(target_os = "windows")]
@@ -579,18 +640,20 @@ mod win32 {
     ) -> isize {
         if msg == WM_MOVING && lparam != 0 {
             let rect = &mut *(lparam as *mut RECT);
-            let size = (
-                (rect.right - rect.left).max(0) as u32,
-                (rect.bottom - rect.top).max(0) as u32,
-            );
-            if let Some((x, y)) = clamp_rect((rect.left, rect.top), size, &work_areas()) {
-                let dx = x - rect.left;
-                let dy = y - rect.top;
-                if dx != 0 || dy != 0 {
-                    rect.left += dx;
-                    rect.right += dx;
-                    rect.top += dy;
-                    rect.bottom += dy;
+            if super::MOVE_CLAMP_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
+                let size = (
+                    (rect.right - rect.left).max(0) as u32,
+                    (rect.bottom - rect.top).max(0) as u32,
+                );
+                if let Some((x, y)) = clamp_rect((rect.left, rect.top), size, &work_areas()) {
+                    let dx = x - rect.left;
+                    let dy = y - rect.top;
+                    if dx != 0 || dy != 0 {
+                        rect.left += dx;
+                        rect.right += dx;
+                        rect.top += dy;
+                        rect.bottom += dy;
+                    }
                 }
             }
             // 修改后的 RECT 交给系统继续处理；tao 不处理 WM_MOVING，链式安全。
@@ -602,8 +665,9 @@ mod win32 {
         DefSubclassProc(hwnd, msg, wparam, lparam)
     }
 
-    pub(super) fn install(window: &tauri::WebviewWindow) {
+    pub(super) fn install(window: &tauri::WebviewWindow, enabled: bool) {
         use raw_window_handle::HasWindowHandle;
+        super::MOVE_CLAMP_ENABLED.store(enabled, std::sync::atomic::Ordering::Relaxed);
         let Ok(handle) = window.window_handle() else {
             log::warn!("[bounds] 取不到行情条窗口句柄，拖拽实时钳制未启用");
             return;
@@ -783,12 +847,27 @@ mod tests {
     fn restore_target_prefers_saved_and_clamps_out_of_bounds() {
         let areas = [area(0, 0, 1920, 1040)];
         assert_eq!(
-            resolve_restore_target(Some((100, 100)), SIZE, &areas, None),
+            resolve_restore_target(Some((100, 100)), SIZE, &areas, None, true),
             Some((100, 100))
         );
         assert_eq!(
-            resolve_restore_target(Some((-100, 100)), SIZE, &areas, None),
+            resolve_restore_target(Some((-100, 100)), SIZE, &areas, None, true),
             Some((0, 100))
+        );
+    }
+
+    #[test]
+    fn restore_target_keeps_saved_position_when_bounds_disabled() {
+        let areas = [area(0, 0, 1920, 1040)];
+        // 允许移出屏幕：越界存档原样恢复，不能偷偷钳回来
+        assert_eq!(
+            resolve_restore_target(Some((-500, -300)), SIZE, &areas, None, false),
+            Some((-500, -300))
+        );
+        // 没有存档时仍要落到屏内的默认位置
+        assert_eq!(
+            resolve_restore_target(None, SIZE, &areas, Some(areas[0]), false),
+            Some((1690, 990))
         );
     }
 
@@ -797,13 +876,40 @@ mod tests {
         let primary = area(0, 0, 1920, 1040);
         let areas = [primary, area(1920, 0, 1920, 1040)];
         assert_eq!(
-            resolve_restore_target(None, SIZE, &areas, Some(primary)),
+            resolve_restore_target(None, SIZE, &areas, Some(primary), true),
             Some((1690, 990))
         );
     }
 
     #[test]
     fn restore_target_without_monitors_is_none() {
-        assert_eq!(resolve_restore_target(Some((0, 0)), SIZE, &[], None), None);
+        assert_eq!(resolve_restore_target(Some((0, 0)), SIZE, &[], None, true), None);
+        // 关闭限制时，没有显示器信息也能原样恢复存档
+        assert_eq!(
+            resolve_restore_target(Some((0, 0)), SIZE, &[], None, false),
+            Some((0, 0))
+        );
+    }
+
+    #[test]
+    fn keep_in_screen_defaults_on_when_key_is_missing_or_bad() {
+        // `Database::open` 会通过 init_defaults 写入默认值，所以缺键分支只能
+        // 直接测解析函数，不能拿库测。
+        assert!(keep_in_screen_value(None), "缺键（1.7.3 之前的老库）按限制处理");
+        assert!(keep_in_screen_value(Some("1")));
+        assert!(!keep_in_screen_value(Some("0")));
+        assert!(keep_in_screen_value(Some("bogus")), "坏值退回默认的「限制」");
+    }
+
+    #[test]
+    fn keep_in_screen_reads_the_setting_from_db() {
+        let (dir, db) = temp_db("keep-in-screen");
+        assert!(keep_in_screen(&db), "默认值 \"1\" = 限制");
+
+        db.set_setting(keys::TICKER_KEEP_IN_SCREEN, "0").unwrap();
+        assert!(!keep_in_screen(&db));
+
+        drop(db);
+        std::fs::remove_dir_all(&dir).ok();
     }
 }

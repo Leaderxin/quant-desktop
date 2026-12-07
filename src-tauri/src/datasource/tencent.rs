@@ -7,9 +7,11 @@ use super::{DataSource, INDEX_CODES, headers};
 const TENCENT_URL: &str = "http://qt.gtimg.cn/q=";
 
 /// 解析腾讯 K 线数组为 KLineData（日 K / 分钟 K 共用）。
-/// 腾讯 K 线数组格式：`[date, open, close, high, low, volume(手), turnover_opt?, ...]`
-/// - 日 K：`["2026-06-19", "开", "收", "高", "低", "量(手)", "额", ...]`（≥6 元素，turnover 在 index 6）
-/// - 分钟 K：`["202606180935", "开", "收", "高", "低", "量(手)", "{}"|金额|缺失, 金额?|缺失]`
+/// 腾讯 K 线数组格式：`[date, open, close, high, low, volume, turnover_opt?, ...]`
+/// - `volume` 单位随板块变化：科创板（688/689）是**股**，其余是**手**；由调用方用
+///   `volume_in_shares()` 判断后传 `volume_already_in_shares`，此处不再各自猜。
+/// - 日 K：`["2026-06-19", "开", "收", "高", "低", "量", "额", ...]`（≥6 元素，turnover 在 index 6）
+/// - 分钟 K：`["202606180935", "开", "收", "高", "低", "量", "{}"|金额|缺失, 金额?|缺失]`
 ///   分钟K的 turnover 位置不固定(腾讯接口版本差异)，扫描 index 6/7 取首个可解析数值。
 ///   index 6 既可能是 JSON 空对象 {} (由 as_str 返回 None 自动跳过), 也可能是金额字符串或缺失;
 ///   index 7 同样可能是金额字符串或缺失。
@@ -21,7 +23,11 @@ const TENCENT_URL: &str = "http://qt.gtimg.cn/q=";
 ///   两种格式均为行业惯例，直接透传即可，无需时间偏移修正。
 /// `span_minutes` 控制：Some(span) 为分钟 K（date 格式转换 + 时间偏移修正 + turnover 扫描 6-7），
 /// None 为日/周/月 K（date 直接使用为 `t.to_string()` + turnover 仅 index 6）。
-fn parse_kline_bar(arr: &[serde_json::Value], span_minutes: Option<u32>) -> Option<crate::domain::KLineData> {
+fn parse_kline_bar(
+    arr: &[serde_json::Value],
+    span_minutes: Option<u32>,
+    volume_already_in_shares: bool,
+) -> Option<crate::domain::KLineData> {
     // 必须字段：date, open, close, high, low, volume（索引 0-5）
     if arr.len() < 6 {
         return None;
@@ -45,8 +51,12 @@ fn parse_kline_bar(arr: &[serde_json::Value], span_minutes: Option<u32>) -> Opti
     let close: f64 = arr[2].as_str()?.parse().ok()?;
     let high: f64 = arr[3].as_str()?.parse().ok()?;
     let low: f64 = arr[4].as_str()?.parse().ok()?;
-    let volume_hands: f64 = arr[5].as_str()?.parse().unwrap_or(0.0);
-    let volume: u64 = (volume_hands * super::VOLUME_HANDS_TO_SHARES as f64) as u64;
+    let raw_volume: f64 = arr[5].as_str()?.parse().unwrap_or(0.0);
+    let volume: u64 = if volume_already_in_shares {
+        raw_volume as u64
+    } else {
+        (raw_volume * super::VOLUME_HANDS_TO_SHARES as f64) as u64
+    };
     // 分钟K 的 turnover 位置随腾讯接口版本变化: index 6 可能是 JSON 空对象 {}、金额字符串或缺失,
     // index 7 也可能是金额字符串或缺失。因此扫描 index 6 与 7, 取首个 as_str 非空且可解析为 f64 的字符串。
     // (扫描范围基于实际观察到的 m1/m5/m15/m30/m60 响应, 非接口文档, 详见函数上方注释。)
@@ -75,6 +85,21 @@ fn parse_kline_bar(arr: &[serde_json::Value], span_minutes: Option<u32>) -> Opti
 }
 
 pub struct TencentAdapter;
+
+/// 腾讯接口的成交量单位随板块变化：科创板（688/689）直接给**股**，其余板块
+/// （沪深主板/创业板、ETF/LOF/可转债、北交所）给**手**。用代码前缀判断，因为
+/// 实时行情行末尾虽有 `100` 标记、K 线接口却没有，按前缀才能让两者口径一致。
+///
+/// 实测（2026-12）：`v_sh688009` 的字段 6 = 22,501,655，与成交额/价格算出的股数
+/// 吻合，而新浪对同一标的给 22,622,405（股）；`v_sh588000` 的字段 6 仍是手。
+fn volume_in_shares(tencent_code: &str) -> bool {
+    let digits = tencent_code
+        .strip_prefix("sh")
+        .or_else(|| tencent_code.strip_prefix("sz"))
+        .or_else(|| tencent_code.strip_prefix("bj"))
+        .unwrap_or(tencent_code);
+    digits.starts_with("688") || digits.starts_with("689")
+}
 
 impl TencentAdapter {
     pub fn new() -> Self {
@@ -129,8 +154,13 @@ impl TencentAdapter {
         let volume = fields[6].parse::<u64>().unwrap_or(0);
         let turnover = fields[37].parse::<f64>().unwrap_or(0.0);
         let turnover_rate = fields.get(38).and_then(|s| s.parse::<f64>().ok());
-        // Tencent volume is in 手, turnover in 万元 — normalize to 股/元
-        let volume_shares = super::normalize_volume(volume);
+        // Tencent volume is in 手, turnover in 万元 — normalize to 股/元。
+        // 科创板例外：成交量已是股，再乘 100 会放大约 100 倍（见 volume_in_shares）。
+        let volume_shares = if volume_in_shares(code_raw) {
+            volume
+        } else {
+            super::normalize_volume(volume)
+        };
 
         Some(Quote {
             code,
@@ -354,8 +384,12 @@ impl DataSource for TencentAdapter {
                 let close: f64 = arr[2].as_str()?.parse().ok()?;
                 let high: f64 = arr[3].as_str()?.parse().unwrap_or(close);
                 let low: f64 = arr[4].as_str()?.parse().unwrap_or(close);
-                let volume_hands: f64 = arr[5].as_str()?.parse().unwrap_or(0.0);
-                let volume: u64 = (volume_hands * super::VOLUME_HANDS_TO_SHARES as f64) as u64;
+                let raw_volume: f64 = arr[5].as_str()?.parse().unwrap_or(0.0);
+                let volume: u64 = if volume_in_shares(&tc_code) {
+                    raw_volume as u64
+                } else {
+                    (raw_volume * super::VOLUME_HANDS_TO_SHARES as f64) as u64
+                };
                 Some(crate::domain::MinuteData {
                     time,
                     price: close,
@@ -425,7 +459,9 @@ impl DataSource for TencentAdapter {
                 log::warn!("Tencent minute kline empty for code={} span={}", tc_code, span);
             }
             return Ok(lines.iter()
-                .filter_map(|pt| parse_kline_bar(pt.as_array()?, Some(span)))
+                .filter_map(|pt| {
+                    parse_kline_bar(pt.as_array()?, Some(span), volume_in_shares(&tc_code))
+                })
                 .collect());
         }
 
@@ -478,7 +514,9 @@ impl DataSource for TencentAdapter {
 
         let data: Vec<crate::domain::KLineData> = klines
             .iter()
-            .filter_map(|pt| parse_kline_bar(pt.as_array()?, None))
+            .filter_map(|pt| {
+                parse_kline_bar(pt.as_array()?, None, volume_in_shares(&tc_code))
+            })
             .collect();
 
         Ok(data)
@@ -630,7 +668,7 @@ mod tests {
             r#"["202606180935","10.00","10.20","10.30","9.90","1500",{},"1530000"]"#,
         )
         .unwrap();
-        let out = parse_kline_bar(val.as_array().unwrap(), Some(1)).unwrap();
+        let out = parse_kline_bar(val.as_array().unwrap(), Some(1), false).unwrap();
         assert_eq!(out.date, "2026-06-18 09:35");
         assert_eq!(out.open, 10.00);
         assert_eq!(out.close, 10.20);
@@ -647,7 +685,7 @@ mod tests {
             r#"["202606180935","10.00","10.20","10.30","9.90","1500","1530000"]"#,
         )
         .unwrap();
-        let out = parse_kline_bar(val.as_array().unwrap(), Some(1)).unwrap();
+        let out = parse_kline_bar(val.as_array().unwrap(), Some(1), false).unwrap();
         assert_eq!(out.date, "2026-06-18 09:35");
         assert_eq!(out.volume, 150000); // 1500 手 ×100
         assert_eq!(out.turnover, 1530000.0);
@@ -660,7 +698,7 @@ mod tests {
             r#"["202606180935","10.00","10.20","10.30","9.90","1500",{},"1530000"]"#,
         )
         .unwrap();
-        let out = parse_kline_bar(val.as_array().unwrap(), Some(1)).unwrap();
+        let out = parse_kline_bar(val.as_array().unwrap(), Some(1), false).unwrap();
         assert_eq!(out.turnover, 1530000.0);
     }
 
@@ -671,7 +709,54 @@ mod tests {
             r#"["202606180935","10.00","10.20","10.30","9.90","1500"]"#,
         )
         .unwrap();
-        let out = parse_kline_bar(val.as_array().unwrap(), Some(1)).unwrap();
+        let out = parse_kline_bar(val.as_array().unwrap(), Some(1), false).unwrap();
         assert_eq!(out.turnover, 0.0);
+    }
+
+    #[test]
+    fn volume_in_shares_only_for_star_market() {
+        // 科创板（688/689）的成交量已是股；ETF（含科创 588/589）、北交所等仍是手。
+        assert!(volume_in_shares("sh688009"));
+        assert!(volume_in_shares("sh689009"));
+        assert!(volume_in_shares("688009")); // 无交易所前缀
+        assert!(!volume_in_shares("sh588000"));
+        assert!(!volume_in_shares("sh600519"));
+        assert!(!volume_in_shares("sz300750"));
+        assert!(!volume_in_shares("bj920001"));
+    }
+
+    #[test]
+    fn parse_quote_line_does_not_scale_kcb_volume() {
+        // 腾讯对科创板个股的字段 6 直接是股：688009 实测 22,501,655，
+        // 成交额 116,208,066 元 ÷ 5.16 ≈ 22.5M 股。旧实现统一 ×100 会放大约 100 倍。
+        let mut fields: Vec<&str> = vec![
+            "1", "中国通号", "688009", "5.16", "5.19", "5.16", "22501655",
+        ];
+        for _ in 0..25 {
+            fields.push("0");
+        }
+        fields.push("-0.58"); // 32 change_pct
+        fields.push("5.20");  // 33 high
+        fields.push("5.12");  // 34 low
+        fields.push("0");     // 35
+        fields.push("0");     // 36
+        fields.push("11621"); // 37 turnover(万元)
+        fields.push("0.26");  // 38 turnover_rate
+        let line = format!("v_sh688009=\"{}\"", fields.join("~"));
+
+        let q = TencentAdapter::parse_quote_line(&line).unwrap();
+        assert_eq!(q.volume, 22_501_655);
+        assert_eq!(q.turnover, 116_210_000.0);
+    }
+
+    #[test]
+    fn parses_kline_bar_kcb_volume_already_in_shares() {
+        // 科创板 K 线的量字段同样是股（688009 当日 22,573,753），不能再 ×100。
+        let val: serde_json::Value = serde_json::from_str(
+            r#"["2026-12-07","5.16","5.15","5.20","5.12","22573753"]"#,
+        )
+        .unwrap();
+        let out = parse_kline_bar(val.as_array().unwrap(), None, true).unwrap();
+        assert_eq!(out.volume, 22_573_753);
     }
 }

@@ -134,6 +134,33 @@ describe('派生配置的解析与兜底', () => {
     expect((await load({})).tickerItemsPerPage).toBe(2);
   });
 
+  it('ticker_rotate_seconds 越界夹到 1–60，非法值退回默认的 3', async () => {
+    expect((await load({ ticker_rotate_seconds: '0' })).tickerRotateSeconds).toBe(1);
+    expect((await load({ ticker_rotate_seconds: '999' })).tickerRotateSeconds).toBe(60);
+    // 预设（3/5/10）之外的取值就是「自定义」，必须原样读回来
+    expect((await load({ ticker_rotate_seconds: '8' })).tickerRotateSeconds).toBe(8);
+    expect((await load({ ticker_rotate_seconds: 'x' })).tickerRotateSeconds).toBe(3);
+    expect((await load({})).tickerRotateSeconds).toBe(3);
+  });
+
+  it('setTickerRotateSeconds 夹取后落库并广播给行情条', async () => {
+    const store = await load({});
+    invokeMock.mockResolvedValueOnce(undefined);
+    emitMock.mockClear();
+
+    await store.setTickerRotateSeconds(0);
+
+    expect(invokeMock).toHaveBeenCalledWith('set_setting', {
+      key: 'ticker_rotate_seconds',
+      value: '1',
+    });
+    expect(store.tickerRotateSeconds).toBe(1);
+    expect(emitMock).toHaveBeenCalledWith('settings-changed', {
+      key: 'ticker_rotate_seconds',
+      value: '1',
+    });
+  });
+
   it('ticker_chart_mode 默认关；on 与旧版 price/limit/both 算开，坏值按关', async () => {
     expect((await load({ ticker_chart_mode: 'off' })).tickerChartEnabled).toBe(false);
     expect((await load({ ticker_chart_mode: 'on' })).tickerChartEnabled).toBe(true);
@@ -193,6 +220,31 @@ describe('派生配置的解析与兜底', () => {
     expect(emitMock).toHaveBeenCalledWith('settings-changed', {
       key: 'ticker_chart_style',
       value: 'plain',
+    });
+  });
+
+  it('ticker_keep_in_screen 默认开，只有 "0" 关闭，坏值按默认', async () => {
+    expect((await load({})).tickerKeepInScreen).toBe(true);
+    expect((await load({ ticker_keep_in_screen: '1' })).tickerKeepInScreen).toBe(true);
+    expect((await load({ ticker_keep_in_screen: '0' })).tickerKeepInScreen).toBe(false);
+    expect((await load({ ticker_keep_in_screen: 'bogus' })).tickerKeepInScreen).toBe(true);
+  });
+
+  it('setTickerKeepInScreen 写 0/1 并广播到行情条', async () => {
+    const store = await load({});
+    invokeMock.mockResolvedValueOnce(undefined);
+    emitMock.mockClear();
+
+    await store.setTickerKeepInScreen(false);
+
+    expect(invokeMock).toHaveBeenCalledWith('set_setting', {
+      key: 'ticker_keep_in_screen',
+      value: '0',
+    });
+    expect(store.tickerKeepInScreen).toBe(false);
+    expect(emitMock).toHaveBeenCalledWith('settings-changed', {
+      key: 'ticker_keep_in_screen',
+      value: '0',
     });
   });
 

@@ -77,7 +77,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 
 三个必须单点实现的窗口 helper（托盘与设置页共用，各写一份必漂）：
 
-- `set_ticker_visible(app, db, visible)`：显示时依次 show → 置顶 / 隐藏任务栏 / `WS_EX_TOOLWINDOW` / 还原位置，并持久化 `ticker_visible`。**顺序不能反**：Windows 的 `set_skip_taskbar` 走 `ITaskbarList::DeleteTab`，窗口必须已经真正显示过才生效。
+- `set_ticker_visible(app, db, visible)`：显示时依次 show → 置顶 / 隐藏任务栏 / `WS_EX_TOOLWINDOW` / 还原位置，并持久化 `ticker_visible`。**顺序不能反**：`set_skip_taskbar` 走 `ITaskbarList::DeleteTab`，窗口必须已经真正显示过才生效；`WS_EX_TOOLWINDOW` 也必须在 show/置顶之后 —— tao 每次改窗口标志都会按自己的 flag 集合重写 `GWL_EXSTYLE`，先加的会被抹掉，建窗时带的 `WS_EX_APPWINDOW` 也要一并清掉。漏掉这层的症状不是启动时能看出来，而是 Explorer 重启后行情条回到任务栏、还能被右键「关闭窗口」连带关掉。
 - `set_ticker_size(window, w, h)`：**行情条所有改尺寸的路径都必须走它**（启动、`set_ticker_visible`、前端按内容量出的高度）。三步都有坑：先清 min/max 提示（Linux/GTK 会把非 resizable 窗口的提示钉成建窗时的值，不清就收不回内容高度，底部永久多一截）→ 改尺寸 → 把新尺寸钉回 min/max（WM 见 min==max 才不给缩放手柄；只靠 `set_resizable(false)` 挡不住 GNOME/Mutter 的缩放手势）。前端因此**没有** `core:window:allow-set-size` 权限，绕过命令改不动尺寸。
 - `show_main_window(app)`：`show()` 之后必须 `unminimize()` —— Windows 的 `SW_SHOW` 不会退出最小化，用户只看到任务栏图标闪一下。托盘左键还要判 `is_minimized()`：最小化窗口在 Win32 眼里仍是 `WS_VISIBLE`，只判 `is_visible()` 会把想叫回来的窗口又藏起来。托盘的「设置」在显示窗口后还要 `emit("open-settings")`（webview 常驻，隐藏时也收得到）。
 - `set_app_theme(app, theme)`：参数是**模式**（`dark`/`light`/`system`），不是解析后的主题。`system` 在 Windows/macOS 必须传 `None` 给 tao，否则会钉死 `prefers-color-scheme`；**Linux 例外**：tao 把 `None` 实现成强制浅色，必须先用 `linux_portal_theme()` 读 portal 再 `set_theme(Some(...))`，先解 pin 会闪白（机制与 #37 见代码注释）。启动那次必须先于 `main.show()`；只作用于 `main`。
@@ -160,7 +160,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 - 分组删除确认（[DeleteGroupDialog.vue](src/components/watchlist/DeleteGroupDialog.vue)）：两份名单逐只列名称 + 代码；孤儿并入**展示顺序里第一个别的分组**（不能取 `defaultGroupId`，被删的恰是默认分组时那正是它自己；与后端 fallback 规则一致）；最后一个分组时菜单项禁用。
 - 自选删除确认（[DeleteStockDialog.vue](src/components/watchlist/DeleteStockDialog.vue)）：列出会从哪些分组消失。只剩一个分组时「从本组移除」与「删除自选」等价，菜单里只留后者。两个确认框共用 [ConfirmDialog.vue](src/components/common/ConfirmDialog.vue) 外壳（默认焦点在「取消」）。
 - 分组标签栏（[GroupTabs.vue](src/components/watchlist/GroupTabs.vue)）：滚动条隐藏，但可滚动提示不能省 —— 纵向滚轮转横向、两侧渐隐 + 箭头按钮、当前分组自动滚入视野；「新建分组」固定在滚动区外。只留 `overflow-x: auto` 会把溢出内容变成鼠标用户看不见也滚不到的死角。
-- 行情条（`TickerBar`）：跨分组按 `ticker_order` 轮播，每屏 `ticker_items_per_page` 条、3 秒翻页，悬停暂停，点击恢复主窗口（受 `ticker_click_wakes` 控制）；只播 `ticker_enabled`；`watchlist-changed` 触发重拉。挂图时每行是「左列上下两行（名称 / 价格+涨跌）| 右侧 88×30 迷你分时」；`ticker_chart_mode` 默认关，关掉时左列退回 `display: contents`，行恢复一行三段的紧凑高度。迷你分时横轴 09:30–15:00（早盘只铺 09:30–11:30，11:30 后切全天；画的是上一交易日时按全天），`axis` 画法下早盘两个端点刻度、11:30 后三个。**绘制本体是 `utils/tickerSparkline` 的 `paintTickerSparkline`，设置页 `SparklinePreview` 也用它** —— 各画一份会漂成「设置里看着对、实际不是那样」。尺寸/坐标只认 `SPARKLINE_*` 常量；缓存/在途请求/重试下限必须放 composable 的**模块作用域**（翻页会重建整批行）。透明背景由 `body.ticker-transparent` 控制，底板/圆角/阴影**一起**去掉；窗口在 `tauri.conf.json` 开了 `transparent: true`。
+- 行情条（`TickerBar`）：跨分组按 `ticker_order` 轮播，每屏 `ticker_items_per_page` 条、按 `ticker_rotate_seconds`（默认 3 秒）翻页，悬停暂停，点击恢复主窗口（受 `ticker_click_wakes` 控制）；只播 `ticker_enabled`；`watchlist-changed` 触发重拉。挂图时每行是「左列上下两行（名称 / 价格+涨跌）| 右侧 88×30 迷你分时」；`ticker_chart_mode` 默认关，关掉时左列退回 `display: contents`，行恢复一行三段的紧凑高度。迷你分时横轴 09:30–15:00（早盘只铺 09:30–11:30，11:30 后切全天；画的是上一交易日时按全天），`axis` 画法下早盘两个端点刻度、11:30 后三个。**绘制本体是 `utils/tickerSparkline` 的 `paintTickerSparkline`，设置页 `SparklinePreview` 也用它** —— 各画一份会漂成「设置里看着对、实际不是那样」。尺寸/坐标只认 `SPARKLINE_*` 常量；缓存/在途请求/重试下限必须放 composable 的**模块作用域**（翻页会重建整批行）。透明背景由 `body.ticker-transparent` 控制，底板/圆角/阴影**一起**去掉；窗口在 `tauri.conf.json` 开了 `transparent: true`。
 - 详情面板高度必须是**确定值**（按视口 clamp），图表容器 `flex: 1` 填满剩余空间；`chart.css` 里**不要给图区写死高度** —— 1080p @150% 这类矮窗口会把副图顶出容器、被 `.main-content` 的 `overflow: hidden` 裁掉。详情与设置页用 `defineAsyncComponent` 懒加载；**StockDetail 与 IndexDetail 两个入口必须同时异步**，否则 klinecharts 会经静态链回到首屏。
 - Composables：`useTauriEvent`（生命周期包装）、`useTheme`、`useChart`（分时/K 线共用）、`useUpdateCheck`（交易时段抑制）。
 - Styles：`variables.css`（设计令牌；涨跌配色的 `[data-color-scheme="us"]` 必须放在两个主题块之后，浅色变体用复合选择器提高特异性；派生 `-bg`/`-bar` 必须跟着主色换）、`dark.css`（滚动条）、`chart.css`、`settings.css`、`buttons.css`（弹框按钮 `.btn`/`.btn-ghost`/`.btn-danger`，28px，确认框与导入框共用）。
@@ -205,8 +205,10 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 | `ticker_transparent` | `0` | 透明背景 |
 | `ticker_click_wakes` | `1` | 点击行情条是否唤醒主界面。关闭后只是纯展示，恢复主界面走托盘或老板键（初始化失败时的「点击重试」不受它影响） |
 | `ticker_items_per_page` | `2` | 每屏条数 1–10（预设到 4 + 自定义）；上限也就是行情条最大高度 |
+| `ticker_rotate_seconds` | `3` | 轮播间隔秒数 1–60（预设 3/5/10 + 自定义）；改值后行情条重建定时器 |
 | `ticker_chart_mode` | `off` | 迷你分时线开关：`off`/`on`，默认关；旧值 `price`/`limit`/`both` 按开处理 |
 | `ticker_chart_style` | `axis` | `axis` 带 x 轴线与刻度 / `plain` 纯曲线；高度固定 30px，切换不跳 |
+| `ticker_keep_in_screen` | `1` | 行情条是否限制在显示器工作区内；关闭后允许拖出屏幕边缘（半隐藏/完全移出），位置照常记住。缺键按开处理 |
 | `watchlist_columns` | 全部 8 列 | JSON 数组，顺序即列顺序，不含 `ticker_enabled` |
 | `watchlist_default_sort` | `""` | JSON `{key, order}`，空 = 不自排 |
 | `color_scheme` | `cn` | `cn` 红涨绿跌 / `us` 反过来 |
@@ -226,7 +228,7 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 
 主窗口的 `window_x`/`window_y`/`window_width`/`window_height` 在移动/缩放/关闭时写入 `settings`，下次启动按显示器边界校验后恢复。
 
-行情条位置存 `ticker_x`/`ticker_y`（物理像素），由 [window_bounds.rs](src-tauri/src/window_bounds.rs) 单点管理：边界是**显示器工作区并集**（已扣除 Windows 任务栏 / macOS 菜单栏与 Dock / Linux 面板），判定是窗口矩形被并集完整覆盖，因此允许骑在相邻显示器交界上、但整条不会出界；混合 DPI 下按目标显示器的缩放换算物理尺寸。恢复入口只有 `restore_ticker_position`（启动、显示、拔屏后下次显示；应用没有热插拔监听）；Windows 拖拽在 `WM_MOVING` 实时修正，macOS/Linux 在停止移动 200ms 后钳制，`Resized` 走同一套兜底（高度增长不会钻进任务栏）。原生 Wayland 无法设置窗口位置，钳制退化为 no-op。**不要**再按 `primary_monitor()` 或显示器矩形另写一份边界判断 —— 负坐标扩展屏与任务栏遮挡都会漏掉。
+行情条位置存 `ticker_x`/`ticker_y`（物理像素），由 [window_bounds.rs](src-tauri/src/window_bounds.rs) 单点管理：边界是**显示器工作区并集**（已扣除 Windows 任务栏 / macOS 菜单栏与 Dock / Linux 面板），判定是窗口矩形被并集完整覆盖，因此允许骑在相邻显示器交界上、但整条不会出界；混合 DPI 下按目标显示器的缩放换算物理尺寸。设置 `ticker_keep_in_screen` 关闭时，恢复与拖拽都不再钳制（位置仍照常落库），只在缺存档时落到主屏右下角；Win32 的 `WM_MOVING` 钩子靠 `MOVE_CLAMP_ENABLED` 随手设置切开关，因为原生回调里不能查库。恢复入口只有 `restore_ticker_position`（启动、显示、拔屏后下次显示；应用没有热插拔监听）；Windows 拖拽在 `WM_MOVING` 实时修正，macOS/Linux 在停止移动 200ms 后钳制，`Resized` 走同一套兜底（高度增长不会钻进任务栏）。原生 Wayland 无法设置窗口位置，钳制退化为 no-op。**不要**再按 `primary_monitor()` 或显示器矩形另写一份边界判断 —— 负坐标扩展屏与任务栏遮挡都会漏掉。
 
 ### 官网（`website/`）
 

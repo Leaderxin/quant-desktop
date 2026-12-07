@@ -1,10 +1,10 @@
 <script setup lang="ts">
-// 行情条：显示开关、透明背景、点击唤醒、单次轮播条数、轮播范围。
+// 行情条：显示开关、透明背景、点击唤醒、单次轮播条数、轮播间隔、轮播范围。
 import { computed, ref, watch } from 'vue';
 import { useSettingsStore } from '@/stores/settings';
 import { useWatchlistStore } from '@/stores/watchlist';
 import { formatCode } from '@/utils/format';
-import { clampTickerItems, TICKER_ITEMS_MAX, TICKER_ITEMS_MIN, TICKER_ITEMS_PRESET_MAX, type TickerChartStyle } from '@/utils/prefs';
+import { clampTickerItems, clampTickerRotate, TICKER_ITEMS_MAX, TICKER_ITEMS_MIN, TICKER_ITEMS_PRESET_MAX, TICKER_ROTATE_MAX, TICKER_ROTATE_MIN, type TickerChartStyle } from '@/utils/prefs';
 import SparklinePreview from './SparklinePreview.vue';
 import { moveByStep } from '@/utils/dragSort';
 import SettingsRow from './SettingsRow.vue';
@@ -142,6 +142,49 @@ function commitCustomItems() {
   if (clamped !== settings.tickerItemsPerPage) void settings.setTickerItemsPerPage(clamped);
 }
 
+// ── 轮播间隔 ──
+// 与「单次轮播条数」同一套交互：预设 3/5/10 秒，其余值走「自定义」（1–60 秒）。
+const rotatePresets = [3, 5, 10];
+
+type RotateMode = number | 'custom';
+
+function deriveRotateMode(n: number): RotateMode {
+  return rotatePresets.includes(n) ? n : 'custom';
+}
+
+const rotateOptions = [
+  ...rotatePresets.map((s) => ({ value: s as number, label: `${s} 秒` })),
+  { value: 'custom' as const, label: '自定义' },
+];
+
+const rotateMode = ref<RotateMode>(deriveRotateMode(settings.tickerRotateSeconds));
+const customRotateText = ref(String(settings.tickerRotateSeconds));
+
+watch(
+  () => settings.tickerRotateSeconds,
+  (n) => {
+    rotateMode.value = deriveRotateMode(n);
+    customRotateText.value = String(n);
+  },
+);
+
+function onRotateModeChange(m: RotateMode) {
+  rotateMode.value = m;
+  if (m === 'custom') return; // 等用户在输入框里填，不在这里改设置
+  void settings.setTickerRotateSeconds(m);
+}
+
+function commitCustomRotate() {
+  const n = Number.parseInt(customRotateText.value, 10);
+  if (Number.isNaN(n)) {
+    customRotateText.value = String(settings.tickerRotateSeconds);
+    return;
+  }
+  const clamped = clampTickerRotate(n);
+  customRotateText.value = String(clamped);
+  if (clamped !== settings.tickerRotateSeconds) void settings.setTickerRotateSeconds(clamped);
+}
+
 /** 预览用的样例行。条数上限是 TICKER_ITEMS_MAX，所以这里必须有那么多条 ——
  *  数组短了第 5 行往后就是空白。 */
 const PREVIEW_ROWS = [
@@ -193,6 +236,30 @@ function rowTone(pct: string): 'up' | 'down' {
         </SettingsRow>
 
         <SettingsRow
+          title="点击唤醒主界面"
+          description="开启时点击行情条会叫出主界面；关闭后它只是纯展示，恢复主界面走托盘或老板键"
+        >
+          <NSwitch
+            size="small"
+            :value="settings.tickerClickWakes"
+            aria-label="点击行情条唤醒主界面"
+            @update:value="settings.setTickerClickWakes($event)"
+          />
+        </SettingsRow>
+
+        <SettingsRow
+          title="限制在屏幕内"
+          description="开启时行情条始终留在显示器工作区内，任务栏与 Dock 也遮不住它；关闭后可以拖出屏幕边缘（例如只露出一半），位置同样会记住"
+        >
+          <NSwitch
+            size="small"
+            :value="settings.tickerKeepInScreen"
+            aria-label="限制行情条在屏幕内"
+            @update:value="settings.setTickerKeepInScreen($event)"
+          />
+        </SettingsRow>
+
+        <SettingsRow
           title="迷你分时线"
           description="在每行行情右侧画一段当日分时走势（09:30–15:00）；关闭后行情条恢复紧凑高度。"
         >
@@ -218,14 +285,26 @@ function rowTone(pct: string): 'up' | 'down' {
         </SettingsRow>
 
         <SettingsRow
-          title="点击唤醒主界面"
-          description="开启时点击行情条会叫出主界面；关闭后它只是纯展示，恢复主界面走托盘或老板键"
+          title="轮播间隔"
+          :description="`每批行情停留多久后切到下一批，可选 ${TICKER_ROTATE_MIN}–${TICKER_ROTATE_MAX} 秒；悬停时暂停`"
         >
-          <NSwitch
-            size="small"
-            :value="settings.tickerClickWakes"
-            aria-label="点击行情条唤醒主界面"
-            @update:value="settings.setTickerClickWakes($event)"
+          <SegmentedControl
+            :model-value="rotateMode"
+            :options="rotateOptions"
+            label="轮播间隔"
+            @update:model-value="onRotateModeChange"
+          />
+          <input
+            v-if="rotateMode === 'custom'"
+            v-model="customRotateText"
+            class="num-input"
+            type="text"
+            inputmode="numeric"
+            maxlength="2"
+            aria-label="自定义轮播间隔（秒）"
+            :placeholder="String(settings.tickerRotateSeconds)"
+            @blur="commitCustomRotate"
+            @keydown.enter="commitCustomRotate"
           />
         </SettingsRow>
 

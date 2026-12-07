@@ -31,10 +31,17 @@ pub mod keys {
     /// 点击行情条是否唤醒主窗口。默认开；关闭后点击只是纯展示，不叫出主界面。
     pub const TICKER_CLICK_WAKES: &str = "ticker_click_wakes";
     pub const TICKER_ITEMS_PER_PAGE: &str = "ticker_items_per_page";
+    /// 行情条轮播间隔（秒）：每批行情停留多久后切到下一批。默认 3。
+    pub const TICKER_ROTATE_SECONDS: &str = "ticker_rotate_seconds";
     /// 行情条迷你分时线开关：off / on（历史 price / limit / both 前端按「开」处理）。
     pub const TICKER_CHART_MODE: &str = "ticker_chart_mode";
     /// 行情条迷你分时线的画法：axis（带 x 轴线与刻度）/ plain（只有虚线与曲线）。
     pub const TICKER_CHART_STYLE: &str = "ticker_chart_style";
+    /// 行情条是否限制在显示器工作区内（默认 "1"）。
+    ///
+    /// 关闭后允许拖到屏幕外（例如只露出一半），位置照常落库；启动/显示时
+    /// 也不再钳制存档。见 `crate::window_bounds`。
+    pub const TICKER_KEEP_IN_SCREEN: &str = "ticker_keep_in_screen";
     pub const WATCHLIST_COLUMNS: &str = "watchlist_columns";
     pub const WATCHLIST_DEFAULT_SORT: &str = "watchlist_default_sort";
     pub const COLOR_SCHEME: &str = "color_scheme";
@@ -367,6 +374,9 @@ impl Database {
         (keys::TICKER_TRANSPARENT, "0"),
         (keys::TICKER_CLICK_WAKES, "1"),
         (keys::TICKER_ITEMS_PER_PAGE, "2"),
+        // 轮播间隔（秒）。默认 3s 是行情条一直以来的节奏；前端 clamp 到 1–60，
+        // 超出范围按边界处理。
+        (keys::TICKER_ROTATE_SECONDS, "3"),
         // 行情条迷你分时线开关：默认 off（关）—— 新装先保持紧凑的一行三段，
         // 需要时在设置页打开。历史版本存过 price / limit / both，前端按开处理，
         // 不迁移数据。
@@ -374,6 +384,9 @@ impl Database {
         // 行情条分时线的画法。默认带 x 轴线与刻度：格子只有 88px 宽，没有轴线时
         // 「横轴是一整个交易日」只能靠午间那段断口猜。
         (keys::TICKER_CHART_STYLE, "axis"),
+        // 默认限制在屏幕内：这是 1.7.2 起的行为，也是「不会拖丢」的兜底。
+        // 关闭后允许把行情条拖出工作区（半隐藏/完全移出），位置照常记住。
+        (keys::TICKER_KEEP_IN_SCREEN, "1"),
         // 自选列表
         (keys::WATCHLIST_COLUMNS, DEFAULT_WATCHLIST_COLUMNS_JSON),
         (keys::WATCHLIST_DEFAULT_SORT, ""),
@@ -1903,8 +1916,10 @@ mod tests {
                 "ticker_transparent",
                 "ticker_click_wakes",
                 "ticker_items_per_page",
+                "ticker_rotate_seconds",
                 "ticker_chart_mode",
                 "ticker_chart_style",
+                "ticker_keep_in_screen",
                 "watchlist_columns",
                 "watchlist_default_sort",
                 "color_scheme",
@@ -1947,6 +1962,7 @@ mod tests {
             keys::TICKER_VISIBLE,
             keys::TICKER_TRANSPARENT,
             keys::TICKER_CLICK_WAKES,
+            keys::TICKER_KEEP_IN_SCREEN,
         ] {
             let v = Database::DEFAULT_SETTINGS
                 .iter()
@@ -1961,7 +1977,11 @@ mod tests {
     /// 只会让设置页静默显示兜底值。
     #[test]
     fn numeric_defaults_parse() {
-        for key in [keys::SECTOR_TOP_N, keys::TICKER_ITEMS_PER_PAGE] {
+        for key in [
+            keys::SECTOR_TOP_N,
+            keys::TICKER_ITEMS_PER_PAGE,
+            keys::TICKER_ROTATE_SECONDS,
+        ] {
             let v = Database::DEFAULT_SETTINGS
                 .iter()
                 .find(|(k, _)| *k == key)
@@ -1984,6 +2004,18 @@ mod tests {
             .map(|(_, v)| *v)
             .expect("ticker_chart_mode 应在默认值表里");
         assert_eq!(v, "off", "迷你分时线默认关");
+    }
+
+    /// 轮播间隔默认 3 秒。这个默认值同时也是老版本的行为：改成别的值等于
+    /// 悄悄改掉现有用户看到的轮播节奏。
+    #[test]
+    fn ticker_rotate_seconds_defaults_to_three() {
+        let v = Database::DEFAULT_SETTINGS
+            .iter()
+            .find(|(k, _)| *k == keys::TICKER_ROTATE_SECONDS)
+            .map(|(_, v)| *v)
+            .expect("ticker_rotate_seconds 应在默认值表里");
+        assert_eq!(v, "3", "行情条默认每 3 秒换一批");
     }
 
     /// 画法默认带刻度（`axis`）—— 拼错的值只会静默退回默认，症状是
