@@ -31,6 +31,8 @@ pub mod keys {
     /// 点击行情条是否唤醒主窗口。默认开；关闭后点击只是纯展示，不叫出主界面。
     pub const TICKER_CLICK_WAKES: &str = "ticker_click_wakes";
     pub const TICKER_ITEMS_PER_PAGE: &str = "ticker_items_per_page";
+    /// 行情条轮播间隔（秒）：每批行情停留多久后切到下一批。默认 3。
+    pub const TICKER_ROTATE_SECONDS: &str = "ticker_rotate_seconds";
     /// 行情条迷你分时线开关：off / on（历史 price / limit / both 前端按「开」处理）。
     pub const TICKER_CHART_MODE: &str = "ticker_chart_mode";
     /// 行情条迷你分时线的画法：axis（带 x 轴线与刻度）/ plain（只有虚线与曲线）。
@@ -372,6 +374,9 @@ impl Database {
         (keys::TICKER_TRANSPARENT, "0"),
         (keys::TICKER_CLICK_WAKES, "1"),
         (keys::TICKER_ITEMS_PER_PAGE, "2"),
+        // 轮播间隔（秒）。默认 3s 是行情条一直以来的节奏；前端 clamp 到 1–60，
+        // 超出范围按边界处理。
+        (keys::TICKER_ROTATE_SECONDS, "3"),
         // 行情条迷你分时线开关：默认 off（关）—— 新装先保持紧凑的一行三段，
         // 需要时在设置页打开。历史版本存过 price / limit / both，前端按开处理，
         // 不迁移数据。
@@ -1911,6 +1916,7 @@ mod tests {
                 "ticker_transparent",
                 "ticker_click_wakes",
                 "ticker_items_per_page",
+                "ticker_rotate_seconds",
                 "ticker_chart_mode",
                 "ticker_chart_style",
                 "ticker_keep_in_screen",
@@ -1971,7 +1977,11 @@ mod tests {
     /// 只会让设置页静默显示兜底值。
     #[test]
     fn numeric_defaults_parse() {
-        for key in [keys::SECTOR_TOP_N, keys::TICKER_ITEMS_PER_PAGE] {
+        for key in [
+            keys::SECTOR_TOP_N,
+            keys::TICKER_ITEMS_PER_PAGE,
+            keys::TICKER_ROTATE_SECONDS,
+        ] {
             let v = Database::DEFAULT_SETTINGS
                 .iter()
                 .find(|(k, _)| *k == key)
@@ -1994,6 +2004,18 @@ mod tests {
             .map(|(_, v)| *v)
             .expect("ticker_chart_mode 应在默认值表里");
         assert_eq!(v, "off", "迷你分时线默认关");
+    }
+
+    /// 轮播间隔默认 3 秒。这个默认值同时也是老版本的行为：改成别的值等于
+    /// 悄悄改掉现有用户看到的轮播节奏。
+    #[test]
+    fn ticker_rotate_seconds_defaults_to_three() {
+        let v = Database::DEFAULT_SETTINGS
+            .iter()
+            .find(|(k, _)| *k == keys::TICKER_ROTATE_SECONDS)
+            .map(|(_, v)| *v)
+            .expect("ticker_rotate_seconds 应在默认值表里");
+        assert_eq!(v, "3", "行情条默认每 3 秒换一批");
     }
 
     /// 画法默认带刻度（`axis`）—— 拼错的值只会静默退回默认，症状是

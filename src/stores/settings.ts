@@ -15,6 +15,7 @@ import {
   parseTickerChartStyle,
   clampTopN,
   clampTickerItems,
+  clampTickerRotate,
   type ColumnKey,
   type DefaultSort,
   type ThemeMode,
@@ -27,6 +28,7 @@ import { resolveTheme, systemPrefersDark, watchSystemTheme, type ResolvedTheme }
 const DEFAULTS = {
   sector_top_n: '5',
   ticker_items_per_page: '2',
+  ticker_rotate_seconds: '3',
 } as const;
 
 /** 指数区默认勾选（与后端 `datasource::DEFAULT_INDEX_CODES` 一致）。
@@ -103,6 +105,14 @@ export const useSettingsStore = defineStore('settings', () => {
       settings.value['ticker_items_per_page'] ?? DEFAULTS.ticker_items_per_page,
       2,
       clampTickerItems,
+    ));
+
+  /** 行情条轮播间隔（秒），默认 3。行情条按它重建定时器。 */
+  const tickerRotateSeconds = computed(() =>
+    parseCount(
+      settings.value['ticker_rotate_seconds'] ?? DEFAULTS.ticker_rotate_seconds,
+      3,
+      clampTickerRotate,
     ));
 
   /** 行情条是否限制在显示器工作区内。默认开 —— 与后端 `keep_in_screen` 的缺键口径一致。 */
@@ -218,6 +228,10 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function setTickerItemsPerPage(n: number) {
     await setSetting('ticker_items_per_page', String(clampTickerItems(n)));
+  }
+
+  async function setTickerRotateSeconds(n: number) {
+    await setSetting('ticker_rotate_seconds', String(clampTickerRotate(n)));
   }
 
   async function setTickerKeepInScreen(v: boolean) {
@@ -379,13 +393,14 @@ export const useSettingsStore = defineStore('settings', () => {
     indexCodes, marketOverviewVisible, sectorTopN, tickerVisible, tickerTransparent,
     tickerClickWakes,
     tickerItemsPerPage, tickerChartEnabled, tickerChartStyle, watchlistColumns, watchlistDefaultSort,
-    tickerKeepInScreen,
+    tickerKeepInScreen, tickerRotateSeconds,
     colorScheme, bossKey,
     // 动作
     fetchSettings, setSetting, switchDatasource, setThemeMode, toggleAutoLaunch,
     applyColorScheme, applyRemoteSetting,
     setIndexCodes, setMarketOverviewVisible, setSectorTopN, setTickerVisible,
     setTickerTransparent, setTickerClickWakes, setTickerItemsPerPage, setTickerChartEnabled,
+    setTickerRotateSeconds,
     setTickerChartStyle, setTickerKeepInScreen,
     setWatchlistColumns,
     setWatchlistDefaultSort, setColorScheme, setBossKey,

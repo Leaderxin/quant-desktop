@@ -160,7 +160,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 - 分组删除确认（[DeleteGroupDialog.vue](src/components/watchlist/DeleteGroupDialog.vue)）：两份名单逐只列名称 + 代码；孤儿并入**展示顺序里第一个别的分组**（不能取 `defaultGroupId`，被删的恰是默认分组时那正是它自己；与后端 fallback 规则一致）；最后一个分组时菜单项禁用。
 - 自选删除确认（[DeleteStockDialog.vue](src/components/watchlist/DeleteStockDialog.vue)）：列出会从哪些分组消失。只剩一个分组时「从本组移除」与「删除自选」等价，菜单里只留后者。两个确认框共用 [ConfirmDialog.vue](src/components/common/ConfirmDialog.vue) 外壳（默认焦点在「取消」）。
 - 分组标签栏（[GroupTabs.vue](src/components/watchlist/GroupTabs.vue)）：滚动条隐藏，但可滚动提示不能省 —— 纵向滚轮转横向、两侧渐隐 + 箭头按钮、当前分组自动滚入视野；「新建分组」固定在滚动区外。只留 `overflow-x: auto` 会把溢出内容变成鼠标用户看不见也滚不到的死角。
-- 行情条（`TickerBar`）：跨分组按 `ticker_order` 轮播，每屏 `ticker_items_per_page` 条、3 秒翻页，悬停暂停，点击恢复主窗口（受 `ticker_click_wakes` 控制）；只播 `ticker_enabled`；`watchlist-changed` 触发重拉。挂图时每行是「左列上下两行（名称 / 价格+涨跌）| 右侧 88×30 迷你分时」；`ticker_chart_mode` 默认关，关掉时左列退回 `display: contents`，行恢复一行三段的紧凑高度。迷你分时横轴 09:30–15:00（早盘只铺 09:30–11:30，11:30 后切全天；画的是上一交易日时按全天），`axis` 画法下早盘两个端点刻度、11:30 后三个。**绘制本体是 `utils/tickerSparkline` 的 `paintTickerSparkline`，设置页 `SparklinePreview` 也用它** —— 各画一份会漂成「设置里看着对、实际不是那样」。尺寸/坐标只认 `SPARKLINE_*` 常量；缓存/在途请求/重试下限必须放 composable 的**模块作用域**（翻页会重建整批行）。透明背景由 `body.ticker-transparent` 控制，底板/圆角/阴影**一起**去掉；窗口在 `tauri.conf.json` 开了 `transparent: true`。
+- 行情条（`TickerBar`）：跨分组按 `ticker_order` 轮播，每屏 `ticker_items_per_page` 条、按 `ticker_rotate_seconds`（默认 3 秒）翻页，悬停暂停，点击恢复主窗口（受 `ticker_click_wakes` 控制）；只播 `ticker_enabled`；`watchlist-changed` 触发重拉。挂图时每行是「左列上下两行（名称 / 价格+涨跌）| 右侧 88×30 迷你分时」；`ticker_chart_mode` 默认关，关掉时左列退回 `display: contents`，行恢复一行三段的紧凑高度。迷你分时横轴 09:30–15:00（早盘只铺 09:30–11:30，11:30 后切全天；画的是上一交易日时按全天），`axis` 画法下早盘两个端点刻度、11:30 后三个。**绘制本体是 `utils/tickerSparkline` 的 `paintTickerSparkline`，设置页 `SparklinePreview` 也用它** —— 各画一份会漂成「设置里看着对、实际不是那样」。尺寸/坐标只认 `SPARKLINE_*` 常量；缓存/在途请求/重试下限必须放 composable 的**模块作用域**（翻页会重建整批行）。透明背景由 `body.ticker-transparent` 控制，底板/圆角/阴影**一起**去掉；窗口在 `tauri.conf.json` 开了 `transparent: true`。
 - 详情面板高度必须是**确定值**（按视口 clamp），图表容器 `flex: 1` 填满剩余空间；`chart.css` 里**不要给图区写死高度** —— 1080p @150% 这类矮窗口会把副图顶出容器、被 `.main-content` 的 `overflow: hidden` 裁掉。详情与设置页用 `defineAsyncComponent` 懒加载；**StockDetail 与 IndexDetail 两个入口必须同时异步**，否则 klinecharts 会经静态链回到首屏。
 - Composables：`useTauriEvent`（生命周期包装）、`useTheme`、`useChart`（分时/K 线共用）、`useUpdateCheck`（交易时段抑制）。
 - Styles：`variables.css`（设计令牌；涨跌配色的 `[data-color-scheme="us"]` 必须放在两个主题块之后，浅色变体用复合选择器提高特异性；派生 `-bg`/`-bar` 必须跟着主色换）、`dark.css`（滚动条）、`chart.css`、`settings.css`、`buttons.css`（弹框按钮 `.btn`/`.btn-ghost`/`.btn-danger`，28px，确认框与导入框共用）。
@@ -205,6 +205,7 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 | `ticker_transparent` | `0` | 透明背景 |
 | `ticker_click_wakes` | `1` | 点击行情条是否唤醒主界面。关闭后只是纯展示，恢复主界面走托盘或老板键（初始化失败时的「点击重试」不受它影响） |
 | `ticker_items_per_page` | `2` | 每屏条数 1–10（预设到 4 + 自定义）；上限也就是行情条最大高度 |
+| `ticker_rotate_seconds` | `3` | 轮播间隔秒数 1–60（预设 3/5/10 + 自定义）；改值后行情条重建定时器 |
 | `ticker_chart_mode` | `off` | 迷你分时线开关：`off`/`on`，默认关；旧值 `price`/`limit`/`both` 按开处理 |
 | `ticker_chart_style` | `axis` | `axis` 带 x 轴线与刻度 / `plain` 纯曲线；高度固定 30px，切换不跳 |
 | `ticker_keep_in_screen` | `1` | 行情条是否限制在显示器工作区内；关闭后允许拖出屏幕边缘（半隐藏/完全移出），位置照常记住。缺键按开处理 |

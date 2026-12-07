@@ -79,6 +79,23 @@ export function clampTickerItems(n: number): number {
   return Math.min(Math.max(Math.round(n), TICKER_ITEMS_MIN), TICKER_ITEMS_MAX);
 }
 
+/** 行情条轮播间隔（秒）的取值范围。下限 1s 已经比行情刷新间隔（交易中 2s）还快，
+ *  没必要再小；上限 60s 让一屏能停得足够久。 */
+export const TICKER_ROTATE_MIN = 1;
+export const TICKER_ROTATE_MAX = 60;
+
+/** 默认 3 秒 —— 与后端 `DEFAULT_SETTINGS` 的 `ticker_rotate_seconds` 一致。 */
+export const TICKER_ROTATE_DEFAULT = 3;
+
+/**
+ * 轮播间隔夹取。非法值退回默认档而不是下限：设置被手工改坏时，
+ * 停在一直以来的 3s 比突然变成每 1s 狂翻更不吓人。
+ */
+export function clampTickerRotate(n: number): number {
+  if (!Number.isFinite(n)) return TICKER_ROTATE_DEFAULT;
+  return Math.min(Math.max(Math.round(n), TICKER_ROTATE_MIN), TICKER_ROTATE_MAX);
+}
+
 /**
  * 行情条迷你分时线开关，默认关。
  *

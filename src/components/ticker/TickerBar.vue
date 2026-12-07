@@ -151,13 +151,26 @@ function startDatasourceListen() {
 }
 
 function startCycle() {
+  // 间隔来自设置（默认 3s）。重建前先清掉旧定时器 —— 设置页改间隔时走的也是
+  // 这条路径，否则新旧两个 timer 会同时翻页。
+  if (cycleTimer) clearInterval(cycleTimer);
   cycleTimer = setInterval(() => {
     if (paused.value) return;
-    // nextPageStart 在「一屏装得下」时归零，所以短列表不会每隔 3 秒把同一批
+    // nextPageStart 在「一屏装得下」时归零，所以短列表不会每隔 N 秒把同一批
     // 数据重排一次（那在界面上是无意义的抖动）。
     page.value = nextPageStart(page.value, tickerItems.value.length, perPage.value);
-  }, 3000);
+  }, settings.tickerRotateSeconds * 1000);
 }
+
+// 主窗口改了轮播间隔会广播 settings-changed，本窗口经 applyRemoteSetting 更新
+// 设置表；定时器必须按新间隔重建才生效（不然得重启行情条）。首次 fetchSettings
+// 也会触发这个 watch，但那时 cycleTimer 还没建（onMounted 晚一步调 startCycle）。
+watch(
+  () => settings.tickerRotateSeconds,
+  () => {
+    if (cycleTimer) startCycle();
+  },
+);
 
 /**
  * 播报列表。顺序取自 store 的 `tickerItems`（按 `ticker_order` 排）——
