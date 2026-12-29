@@ -10,6 +10,13 @@ import type { WatchItem } from '@/types';
 import { Inbox, Plus, Upload } from '@lucide/vue';
 import { formatPrice, formatVolume, formatCode, cnCategory, getQuotePrecision } from '@/utils/format';
 import {
+  computeHoldingPnl,
+  formatShares,
+  formatSignedAmount,
+  formatSignedPct,
+  holdingOf,
+} from '@/utils/holding';
+import {
   ALL_COLUMNS,
   COLUMN_MIN_WIDTH_PX,
   COLUMN_WEIGHT_MAX,
@@ -24,6 +31,7 @@ import { normalizeColumnWidths, resizeColumnWidths } from '@/utils/columnWidths'
 import AddStockDialog from './AddStockDialog.vue';
 import ImportWatchlistDialog from './ImportWatchlistDialog.vue';
 import DeleteStockDialog from './DeleteStockDialog.vue';
+import HoldingDialog from './HoldingDialog.vue';
 import GroupTabs from './GroupTabs.vue';
 import MarketTag from './MarketTag.vue';
 import DetailLoading from '@/components/detail/DetailLoading.vue';
@@ -227,6 +235,49 @@ function sorterOf(key: NumericColumnKey) {
   };
 }
 
+/** 持仓列的排序依据：持仓市值（股数 × 现价）；无持仓/无行情记 0。 */
+function holdingMarketValue(row: WatchItem): number {
+  const h = holdingOf(row);
+  if (!h) return 0;
+  const q = quoteStore.getQuote(row.code, row.market);
+  return q ? h.shares * q.price : 0;
+}
+
+/** 浮动盈亏列的排序依据：盈亏金额；无持仓/无行情记 0。 */
+function pnlAmountOf(row: WatchItem): number {
+  const q = quoteStore.getQuote(row.code, row.market);
+  return computeHoldingPnl(row, q?.price)?.amount ?? 0;
+}
+
+/**
+ * 持仓单元格：单行 `7.444(400股)` —— 成本价 + 括号里的股数。
+ * 成本价精度沿用报价规则（ETF/LOF 固定 3 位）。
+ */
+function renderHolding(row: WatchItem) {
+  const holding = holdingOf(row);
+  if (!holding) return h('span', { class: 'cell-empty' }, '--');
+  return h('span', { class: 'holding-text' }, [
+    h(
+      'span',
+      formatPrice(holding.costPrice, '--', getQuotePrecision(row.code, holding.costPrice)),
+    ),
+    h('span', { class: 'holding-shares' }, `(${formatShares(holding.shares)}股)`),
+  ]);
+}
+
+/** 浮动盈亏单元格：单行 `-1.07%(-32.00)` —— 盈亏比例 + 括号里的盈亏金额，整体涨跌色。 */
+function renderPnl(row: WatchItem) {
+  const q = quoteStore.getQuote(row.code, row.market);
+  const pnl = computeHoldingPnl(row, q?.price);
+  if (!pnl) return h('span', { class: 'cell-empty' }, '--');
+  const cls = pnl.amount > 0 ? 'up' : pnl.amount < 0 ? 'down' : '';
+  return h(
+    'span',
+    { class: `pct-col pnl-text ${cls}` },
+    `${formatSignedPct(pnl.pct)}(${formatSignedAmount(pnl.amount)})`,
+  );
+}
+
 function buildColumn(key: ColumnKey, width: number): DataTableColumns<WatchItem>[number] {
   const titleText = columnLabel(key);
   // 标题渲染成「文字 + 列宽拖拽手柄」。手柄带 data-data-table-resizable：
@@ -313,6 +364,18 @@ function buildColumn(key: ColumnKey, width: number): DataTableColumns<WatchItem>
           return h('span', `${q.turnover_rate.toFixed(2)}%`);
         },
       };
+    case 'holding':
+      return {
+        title, key, width,
+        sorter: (a, b) => holdingMarketValue(a) - holdingMarketValue(b),
+        render: renderHolding,
+      };
+    case 'pnl':
+      return {
+        title, key, width,
+        sorter: (a, b) => pnlAmountOf(a) - pnlAmountOf(b),
+        render: renderPnl,
+      };
   }
 }
 
@@ -353,12 +416,14 @@ const ctxX = ref(0);
 const ctxY = ref(0);
 const ctxItem = ref<WatchItem | null>(null);
 const showCtxMenu = ref(false);
+/** 持仓设置弹框对应的自选；null = 弹框关闭。 */
+const holdingDialogItem = ref<WatchItem | null>(null);
 
 function handleContextMenu(e: MouseEvent, row: WatchItem) {
   e.preventDefault();
   // 菜单大致尺寸，用来把位置夹进视口
   const menuW = 176;
-  const menuH = 230;
+  const menuH = 268;
   ctxX.value = Math.min(e.clientX, window.innerWidth - menuW);
   ctxY.value = Math.min(e.clientY, window.innerHeight - menuH);
   ctxItem.value = row;
@@ -410,6 +475,11 @@ const iconDelete = () => h('svg', { viewBox: '0 0 16 16', width: 14, height: 14,
 const checkMark = () => h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 2, style: 'vertical-align:middle;margin-right:6px' }, [
   h('polyline', { points: '3 8.5 6.5 12 13 4' }),
 ]);
+const iconHolding = () => h('svg', { viewBox: '0 0 16 16', width: 14, height: 14, fill: 'none', stroke: 'currentColor', strokeWidth: 1.6, style: 'vertical-align:middle;margin-right:6px' }, [
+  h('rect', { x: 2, y: 4, width: 12, height: 9, rx: 1.5 }),
+  h('path', { d: 'M2 6.5h12' }),
+  h('circle', { cx: 11.2, cy: 9.5, r: 0.9, fill: 'currentColor', stroke: 'none' }),
+]);
 
 /**
  * 「添加到分组」子菜单：多归属，所以是**勾选**而不是单选移动。
@@ -434,6 +504,8 @@ const ctxOptions = computed<DropdownOption[]>(() => [
   { type: 'divider', key: 'd1' },
   { label: '添加到分组', key: 'groups', icon: iconFolder, children: groupOptions.value },
   { type: 'divider', key: 'd2' },
+  { label: '持仓设置', key: 'holding', icon: iconHolding },
+  { type: 'divider', key: 'd3' },
   // 只剩一个分组时「从本组移除」就是删除，不重复列出（见 isOnlyGroup 注释）
   ...(isOnlyGroup.value
     ? []
@@ -491,6 +563,9 @@ async function handleCtxSelect(key: string) {
     case 'top': await watchlist.moveTop(item.id); break;
     case 'up': await watchlist.moveUp(item.id); break;
     case 'down': await watchlist.moveDown(item.id); break;
+    case 'holding':
+      holdingDialogItem.value = item;
+      break;
     case 'remove':
       // 这一项只在「还有别的分组」时出现（见 isOnlyGroup），只是移除归属
       await watchlist.removeFromActiveGroup(item.id);
@@ -582,6 +657,10 @@ defineExpose({ clearSelection: () => { selectedRow.value = null; } });
       :groups="pendingGroups"
       @close="pendingDelete = null"
       @confirm="confirmDelete"
+    />
+    <HoldingDialog
+      :item="holdingDialogItem"
+      @close="holdingDialogItem = null"
     />
 
     <NDropdown
@@ -752,6 +831,22 @@ defineExpose({ clearSelection: () => { selectedRow.value = null; } });
 :deep(.col-resize-handle--active::after) {
   opacity: 1;
 }
+
+:deep(.cell-empty) { color: var(--color-text-tertiary); }
+:deep(.holding-text) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-text-primary);
+  white-space: nowrap;
+}
+:deep(.pct-col.pnl-text) {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  /* 与普通列同一字重（.pct-col 默认 500，这里覆盖掉） */
+  font-weight: var(--font-weight-normal);
+  white-space: nowrap;
+}
+
 /* P&L color classes (used via render functions) */
 :deep(.pct-col) { font-weight: 500; }
 :deep(.pct-col.up) { color: var(--color-up); }

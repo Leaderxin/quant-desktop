@@ -90,7 +90,7 @@ const orderOptions = [
 
 <template>
   <section class="panel">
-    <p class="panel-hint">自选表显示哪些列、打开时的默认排序与涨跌配色。分组的管理在自选表上方的分组标签栏。</p>
+    <p class="panel-hint">自选表显示哪些列、打开时的默认排序与涨跌配色。持仓与浮动盈亏的数据在自选表右键「持仓设置」里录入。分组的管理在自选表上方的分组标签栏。</p>
 
     <div class="card">
       <div class="card-head">

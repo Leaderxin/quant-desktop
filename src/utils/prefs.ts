@@ -16,6 +16,8 @@ export const ALL_COLUMNS = [
   { key: 'volume', label: '成交量' },
   { key: 'turnover', label: '成交额' },
   { key: 'turnover_rate', label: '换手率' },
+  { key: 'holding', label: '持仓' },
+  { key: 'pnl', label: '浮动盈亏' },
 ] as const;
 
 export type ColumnKey = (typeof ALL_COLUMNS)[number]['key'];
@@ -36,6 +38,8 @@ export const DEFAULT_COLUMN_WIDTHS: Record<ColumnKey, number> = {
   volume: 90,
   turnover: 100,
   turnover_rate: 80,
+  holding: 120,
+  pnl: 118,
 };
 
 /** 默认相对宽度的总和。保存拖拽结果时把整组列归一到这个总量，新增/隐藏列时比例才一致。 */
