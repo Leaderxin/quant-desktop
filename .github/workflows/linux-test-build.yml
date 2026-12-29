@@ -5,6 +5,11 @@ name: Linux Test Build
 # 手动在 Actions 页面触发即可。
 on:
   workflow_dispatch:
+  # workflow_dispatch 只能从默认分支触发（这个临时 workflow 只在功能分支上），
+  # 所以让该分支的 push 直接触发构建。
+  push:
+    branches:
+      - feat/watchlist-holdings
 
 jobs:
   build-linux:
