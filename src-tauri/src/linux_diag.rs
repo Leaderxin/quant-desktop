@@ -176,12 +176,12 @@ fn display_backend() -> String {
     let Some(display) = gtk::gdk::Display::default() else {
         return "unavailable".to_string();
     };
-    let kind = display.type_().name();
+    let kind = display.type_().name().to_string();
     let rgba = display.default_screen().rgba_visual().is_some();
     let monitors = display.n_monitors();
     format!(
         "actual={} monitors={} rgba_visual={}",
-        kind.as_str(),
+        kind,
         monitors,
         rgba
     )
