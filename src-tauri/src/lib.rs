@@ -974,6 +974,7 @@ pub fn run() {
             commands::watchlist::remove_watch,
             commands::watchlist::remove_watch_from_group,
             commands::watchlist::set_watch_groups,
+            commands::watchlist::set_watch_holding,
             commands::watchlist::move_group_member_top,
             commands::watchlist::move_group_member_up,
             commands::watchlist::move_group_member_down,

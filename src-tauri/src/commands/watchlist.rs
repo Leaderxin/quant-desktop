@@ -101,6 +101,28 @@ pub fn set_watch_groups(
     Ok(())
 }
 
+/// 设置或清除一只自选的持仓（成本价 + 股数）。两者都为 None 表示清除持仓。
+/// 持仓挂在全局股票池的行上，同一只股票在各分组里共用一份。
+#[tauri::command]
+pub fn set_watch_holding(
+    app_handle: tauri::AppHandle,
+    db: State<'_, Arc<Database>>,
+    watch_id: i64,
+    cost_price: Option<f64>,
+    shares: Option<i64>,
+) -> Result<(), String> {
+    db.set_watch_holding(watch_id, cost_price, shares)
+        .map_err(|e| db_error("set_watch_holding", e))?;
+    emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::info!(
+        "[watchlist] set holding for watch {}: cost={:?} shares={:?}",
+        watch_id,
+        cost_price,
+        shares
+    );
+    Ok(())
+}
+
 // ── 组内排序 ──
 // 全部按 (group_id, watch_id) 定位:多归属下同一只股票在不同分组里位置不同，
 // 只给 watch_id 无法确定该动哪个分组。
