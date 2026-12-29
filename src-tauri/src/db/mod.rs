@@ -44,6 +44,9 @@ pub mod keys {
     pub const TICKER_KEEP_IN_SCREEN: &str = "ticker_keep_in_screen";
     pub const WATCHLIST_COLUMNS: &str = "watchlist_columns";
     pub const WATCHLIST_DEFAULT_SORT: &str = "watchlist_default_sort";
+    /// 自选表列宽的用户覆盖（JSON `{列key: 相对宽度}`，空串 = 全部用默认宽度）。
+    /// 由列头拖拽写入，解析与夹取在前端 `utils/prefs::parseColumnWidths`。
+    pub const WATCHLIST_COLUMN_WIDTHS: &str = "watchlist_column_widths";
     pub const COLOR_SCHEME: &str = "color_scheme";
     /// 老板键(全局快捷键,按下即隐藏主窗口)。空串表示不设 —— 见 `crate::hotkey`。
     pub const BOSS_KEY: &str = "boss_key";
@@ -390,6 +393,7 @@ impl Database {
         // 自选列表
         (keys::WATCHLIST_COLUMNS, DEFAULT_WATCHLIST_COLUMNS_JSON),
         (keys::WATCHLIST_DEFAULT_SORT, ""),
+        (keys::WATCHLIST_COLUMN_WIDTHS, ""),
         (keys::COLOR_SCHEME, "cn"),
         // 通用。默认不占用任何全局热键:注册一个用户没要的组合键会去抢别的软件
         // 已经在用的键,而失败的提示用户根本看不到(设置页没开)。空串 = 不注册。
@@ -1922,6 +1926,7 @@ mod tests {
                 "ticker_keep_in_screen",
                 "watchlist_columns",
                 "watchlist_default_sort",
+                "watchlist_column_widths",
                 "color_scheme",
                 "boss_key",
             ]

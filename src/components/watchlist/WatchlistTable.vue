@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, defineComponent, h, inject, onMounted, ref } from 'vue';
+import { computed, defineAsyncComponent, defineComponent, h, inject, onBeforeUnmount, onMounted, ref, watch } from 'vue';
 import { NButton, NDataTable, NDropdown, useMessage } from 'naive-ui';
 import type { DataTableColumns, DropdownOption } from 'naive-ui';
 import { useWatchlistStore } from '@/stores/watchlist';
@@ -9,7 +9,18 @@ import { useSettingsStore } from '@/stores/settings';
 import type { WatchItem } from '@/types';
 import { Inbox, Plus, Upload } from '@lucide/vue';
 import { formatPrice, formatVolume, formatCode, cnCategory, getQuotePrecision } from '@/utils/format';
-import { columnLabel, type ColumnKey } from '@/utils/prefs';
+import {
+  ALL_COLUMNS,
+  COLUMN_MIN_WIDTH_PX,
+  COLUMN_WEIGHT_MAX,
+  COLUMN_WEIGHT_MIN,
+  COLUMN_WIDTH_TOTAL,
+  columnLabel,
+  columnWidth,
+  type ColumnKey,
+  type ColumnWidths,
+} from '@/utils/prefs';
+import { normalizeColumnWidths, resizeColumnWidths } from '@/utils/columnWidths';
 import AddStockDialog from './AddStockDialog.vue';
 import ImportWatchlistDialog from './ImportWatchlistDialog.vue';
 import DeleteStockDialog from './DeleteStockDialog.vue';
@@ -55,20 +66,148 @@ onMounted(() => {
 
 const selectedRow = ref<WatchItem | null>(null);
 
-// ── 列定义 ──
-// 表格列按设置里的 key 顺序动态拼装。宽度写死而不是自适应：金融数据列需要
-// 数字成列对齐（tabular-nums），自适应宽度会让每次行情跳动都重排列宽。
+// ── 列宽 ──
+// 列表始终占满容器宽度：各列按默认/用户权重等比归一到容器宽度（总和恰好等于
+// 容器宽度，不再让浏览器去摊剩余空间）。拖拽改的是「被拖列跟随鼠标、其它列按
+// 比例联动」——naive-ui 原生拖拽只会改被拖的那一列，做不到按比例联动。
 
-const COLUMN_WIDTHS: Record<ColumnKey, number> = {
-  code: 76,
-  name: 190,
-  price: 100,
-  change_pct: 100,
-  change: 90,
-  volume: 90,
-  turnover: 100,
-  turnover_rate: 80,
-};
+const tableWrapRef = ref<HTMLElement | null>(null);
+const containerWidth = ref(0);
+let tableResizeObserver: ResizeObserver | null = null;
+
+// 表格容器（v-else 分支）可能在空状态之后才出现，用 watch 而非 onMounted 观察它。
+watch(tableWrapRef, (el) => {
+  tableResizeObserver?.disconnect();
+  tableResizeObserver = null;
+  if (!el) return;
+  containerWidth.value = el.clientWidth;
+  if (typeof ResizeObserver !== 'undefined') {
+    tableResizeObserver = new ResizeObserver((entries) => {
+      const w = entries[0]?.contentRect.width ?? el.clientWidth;
+      if (w > 0) containerWidth.value = w;
+    });
+    tableResizeObserver.observe(el);
+  }
+});
+
+/** 当前可见列按权重归一化到容器宽度后的像素宽度。 */
+const renderedWidths = computed<number[]>(() => {
+  const base = settings.watchlistColumns.map((key) =>
+    columnWidth(key, settings.watchlistColumnWidths));
+  const total = base.reduce((a, b) => a + b, 0);
+  const w = containerWidth.value;
+  if (w > 0 && total > 0) return normalizeColumnWidths(base, w);
+  return base;
+});
+
+/** 拖拽过程中的实时宽度（px）；null 表示未在拖拽，用 renderedWidths。 */
+const dragWidths = ref<number[] | null>(null);
+const resizingKey = ref<ColumnKey | null>(null);
+const currentWidths = computed<number[]>(() => dragWidths.value ?? renderedWidths.value);
+
+let dragState: { index: number; startX: number; startWidths: number[] } | null = null;
+
+function clampWeight(w: number): number {
+  if (!Number.isFinite(w)) return COLUMN_WEIGHT_MIN;
+  return Math.min(Math.max(Math.round(w), COLUMN_WEIGHT_MIN), COLUMN_WEIGHT_MAX);
+}
+
+/**
+ * 把拖拽后的像素宽度换算回相对权重落库。
+ *
+ * 可见列归一到「默认总权重 - 隐藏列权重之和」，隐藏列保持原有权重 ——
+ * 这样以后重新显示某个隐藏列时，它与当前列的比例仍然和隐藏前一致。
+ */
+async function saveColumnWidths(pxWidths: number[]) {
+  const visibleKeys = settings.watchlistColumns;
+  const visibleSet = new Set<ColumnKey>(visibleKeys);
+  const hiddenSum = ALL_COLUMNS
+    .filter((c) => !visibleSet.has(c.key))
+    .reduce((s, c) => s + columnWidth(c.key, settings.watchlistColumnWidths), 0);
+  const visibleTotal = Math.max(
+    visibleKeys.length * COLUMN_WEIGHT_MIN,
+    COLUMN_WIDTH_TOTAL - hiddenSum,
+  );
+  const pxSum = pxWidths.reduce((a, b) => a + b, 0);
+  if (pxSum <= 0) return;
+  const next: ColumnWidths = { ...settings.watchlistColumnWidths };
+  visibleKeys.forEach((key, i) => {
+    next[key] = clampWeight(((pxWidths[i] ?? 0) * visibleTotal) / pxSum);
+  });
+  await settings.setWatchlistColumnWidths(next);
+}
+
+// 拖拽结束时浏览器会紧跟着派发一次 click；若松手位置落在表头单元格而不是手柄
+// （拖到最小宽度后光标移出手柄时就会这样），这个 click 会被 naive-ui 当成点列头
+// 触发排序。松手后在捕获阶段挂监听吞掉紧随其后的那一次 click；没有 click 的情况
+// 由定时器兜底解除。必须挂在 mouseup 而不是 mousedown —— mousedown 时挂 0ms 定时器
+// 在拖动开始前就把监听撤掉了。
+let swallowClick = false;
+function onSwallowClick(e: MouseEvent) {
+  if (!swallowClick) return;
+  swallowClick = false;
+  e.preventDefault();
+  e.stopPropagation();
+  window.removeEventListener('click', onSwallowClick, true);
+}
+function armClickSwallow() {
+  swallowClick = true;
+  window.addEventListener('click', onSwallowClick, true);
+  setTimeout(() => {
+    if (swallowClick) {
+      swallowClick = false;
+      window.removeEventListener('click', onSwallowClick, true);
+    }
+  }, 0);
+}
+
+function startResize(e: MouseEvent, key: ColumnKey) {
+  if (e.button !== 0) return;
+  const index = settings.watchlistColumns.indexOf(key);
+  if (index < 0) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const startWidths = renderedWidths.value.slice();
+  dragState = { index, startX: e.clientX, startWidths };
+  dragWidths.value = startWidths;
+  resizingKey.value = key;
+  window.addEventListener('mousemove', onResizeMove);
+  window.addEventListener('mouseup', onResizeUp);
+}
+
+function onResizeMove(e: MouseEvent) {
+  if (!dragState) return;
+  dragWidths.value = resizeColumnWidths(
+    dragState.startWidths,
+    dragState.index,
+    e.clientX - dragState.startX,
+    COLUMN_MIN_WIDTH_PX,
+  );
+}
+
+async function onResizeUp() {
+  window.removeEventListener('mousemove', onResizeMove);
+  window.removeEventListener('mouseup', onResizeUp);
+  armClickSwallow();
+  const state = dragState;
+  const finalWidths = dragWidths.value;
+  dragState = null;
+  resizingKey.value = null;
+  if (!state || !finalWidths) {
+    dragWidths.value = null;
+    return;
+  }
+  const moved = finalWidths.some((w, i) => Math.abs(w - (state.startWidths[i] ?? 0)) >= 0.5);
+  if (moved) {
+    // 等设置落库、渲染切到新权重后再撤掉拖拽状态，避免松手瞬间闪回旧宽度
+    await saveColumnWidths(finalWidths);
+  }
+  dragWidths.value = null;
+}
+
+// ── 列定义 ──
+// 表格列按设置里的 key 顺序动态拼装。列宽来自 currentWidths（默认权重归一化到
+// 容器宽度，或拖拽中的实时像素宽度）。
 
 /** 涨跌色列。统一走 .pct-col 的 up/down 类，配色方案切换时无需改这里。 */
 function coloredPct(row: WatchItem, text: string) {
@@ -88,9 +227,19 @@ function sorterOf(key: NumericColumnKey) {
   };
 }
 
-function buildColumn(key: ColumnKey): DataTableColumns<WatchItem>[number] {
-  const width = COLUMN_WIDTHS[key];
-  const title = columnLabel(key);
+function buildColumn(key: ColumnKey, width: number): DataTableColumns<WatchItem>[number] {
+  const titleText = columnLabel(key);
+  // 标题渲染成「文字 + 列宽拖拽手柄」。手柄带 data-data-table-resizable：
+  // naive-ui 的列头点击处理会跳过带该属性的元素（见 seemly happensIn），
+  // 否则点手柄松手后冒泡的 click 会被当成点列头排序。
+  const title = () => [
+    h('span', { class: 'col-title' }, titleText),
+    h('span', {
+      class: ['col-resize-handle', resizingKey.value === key && 'col-resize-handle--active'],
+      'data-data-table-resizable': '',
+      onMousedown: (e: MouseEvent) => startResize(e, key),
+    }),
+  ];
 
   switch (key) {
     case 'code':
@@ -177,13 +326,25 @@ function buildColumn(key: ColumnKey): DataTableColumns<WatchItem>[number] {
  */
 const columns = computed<DataTableColumns<WatchItem>>(() => {
   const def = settings.watchlistDefaultSort;
-  return settings.watchlistColumns.map((key) => {
-    const col = buildColumn(key);
+  const widths = currentWidths.value;
+  return settings.watchlistColumns.map((key, index) => {
+    const col = buildColumn(
+      key,
+      widths[index] ?? columnWidth(key, settings.watchlistColumnWidths),
+    );
     if (def && def.key === key) {
       return { ...col, defaultSortOrder: def.order };
     }
     return col;
   });
+});
+
+onBeforeUnmount(() => {
+  window.removeEventListener('mousemove', onResizeMove);
+  window.removeEventListener('mouseup', onResizeUp);
+  window.removeEventListener('click', onSwallowClick, true);
+  tableResizeObserver?.disconnect();
+  tableResizeObserver = null;
 });
 
 // ── 右键菜单 ──
@@ -382,30 +543,31 @@ defineExpose({ clearSelection: () => { selectedRow.value = null; } });
       </template>
     </div>
 
-    <NDataTable
-      v-else
-      :columns="columns"
-      :data="watchlist.visibleItems"
-      :bordered="false"
-      :single-line="true"
-      size="small"
-      :row-props="(row: WatchItem) => ({
-        style: `height: 36px; cursor: pointer; ${selectedRow?.id === row.id ? 'background: var(--color-bg-elevated, rgba(255,255,255,0.04))' : ''}`,
-        onContextmenu: (e: MouseEvent) => handleContextMenu(e, row),
-        onClick: () => {
-          if (selectedRow?.id === row.id) {
-            selectedRow = null;
-          } else {
-            indexDetailCoord?.clearIndexDetail();
-            // 详情面板要占竖向空间,先把同样吃高度的市场概览收起(已折叠时是 no-op)
-            market.setExpanded(false);
-            selectedRow = row;
+    <div v-else ref="tableWrapRef" class="watchlist-table-wrap">
+      <NDataTable
+        :columns="columns"
+        :data="watchlist.visibleItems"
+        :bordered="false"
+        :single-line="true"
+        size="small"
+        :row-props="(row: WatchItem) => ({
+          style: `height: 36px; cursor: pointer; ${selectedRow?.id === row.id ? 'background: var(--color-bg-elevated, rgba(255,255,255,0.04))' : ''}`,
+          onContextmenu: (e: MouseEvent) => handleContextMenu(e, row),
+          onClick: () => {
+            if (selectedRow?.id === row.id) {
+              selectedRow = null;
+            } else {
+              indexDetailCoord?.clearIndexDetail();
+              // 详情面板要占竖向空间,先把同样吃高度的市场概览收起(已折叠时是 no-op)
+              market.setExpanded(false);
+              selectedRow = row;
+            }
           }
-        }
-      })"
-      flex-height
-      class="watchlist-table"
-    />
+        })"
+        flex-height
+        class="watchlist-table"
+      />
+    </div>
 
     <StockDetail
       v-if="selectedRow"
@@ -540,14 +702,55 @@ defineExpose({ clearSelection: () => { selectedRow.value = null; } });
   max-width: 300px;
 }
 
-:deep(.watchlist-table) {
+.watchlist-table-wrap {
   flex: 1;
   /* 详情面板有固定高度，表格必须能缩到 0 而不是撑住 min-content，否则二者合力
      再次超出容器（详情底部被裁）。overflow:hidden 防止极短窗口下被压到 0 时
      表头（sticky 层）溢出到详情标题上方。 */
   min-height: 0;
+  display: flex;
+  flex-direction: column;
   overflow: hidden;
   margin-top: var(--space-1);
+}
+.watchlist-table-wrap :deep(.watchlist-table) {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+/* 列头拖拽手柄：平时隐藏，悬停表头或手柄、拖拽中才显示一条强调色圆角短线。 */
+:deep(.col-title) {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+:deep(.col-resize-handle) {
+  position: absolute;
+  top: 0;
+  right: -4px;
+  bottom: 0;
+  width: 8px;
+  z-index: 2;
+  cursor: col-resize;
+  user-select: none;
+}
+:deep(.col-resize-handle::after) {
+  content: '';
+  position: absolute;
+  top: 20%;
+  bottom: 20%;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background-color: var(--color-accent);
+  opacity: 0;
+  transition: opacity var(--transition-fast);
+}
+:deep(.n-data-table-th:hover .col-resize-handle::after),
+:deep(.col-resize-handle:hover::after),
+:deep(.col-resize-handle--active::after) {
+  opacity: 1;
 }
 /* P&L color classes (used via render functions) */
 :deep(.pct-col) { font-weight: 500; }

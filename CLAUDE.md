@@ -24,7 +24,7 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "your-password"
 测试约定：
 
 - **只 mock Tauri 边界**（`@tauri-apps/api/*` 的 `invoke`/`listen`/`emit`）。Pinia 与 store 用真的 —— 被钉的行为就是 store 自己的。需要 `document` 的 spec 在文件头加 `// @vitest-environment happy-dom`，不切全局环境。
-- **组件测不了的纯逻辑抽到 `src/utils/`**：`dragSort`、`paging`、`watchGroups`、`minuteBars`、`minuteAxis`、`theme`、`webLog` 都是这么来的。
+- **组件测不了的纯逻辑抽到 `src/utils/`**：`dragSort`、`paging`、`watchGroups`、`minuteBars`、`minuteAxis`、`theme`、`webLog`、`columnWidths` 都是这么来的。
 
 重点 spec（其余 spec 覆盖解析兜底、格式、拖拽落点等，细节读 spec 本身）：
 
@@ -211,6 +211,7 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 | `ticker_keep_in_screen` | `1` | 行情条是否限制在显示器工作区内；关闭后允许拖出屏幕边缘（半隐藏/完全移出），位置照常记住。缺键按开处理 |
 | `watchlist_columns` | 全部 8 列 | JSON 数组，顺序即列顺序，不含 `ticker_enabled` |
 | `watchlist_default_sort` | `""` | JSON `{key, order}`，空 = 不自排 |
+| `watchlist_column_widths` | `""` | JSON `{列key: 相对宽度}`，列头拖拽写入（其他列按比例联动，列表始终占满宽度），空 = 默认相对宽度（`utils/prefs` 的 `DEFAULT_COLUMN_WIDTHS`） |
 | `color_scheme` | `cn` | `cn` 红涨绿跌 / `us` 反过来 |
 | `boss_key` | `""` | 空 = 不注册任何全局热键 |
 

@@ -20,6 +20,69 @@ export const ALL_COLUMNS = [
 
 export type ColumnKey = (typeof ALL_COLUMNS)[number]['key'];
 
+/**
+ * 各列默认的相对宽度（权重）。
+ *
+ * 列表始终占满容器：渲染时按容器宽度等比例归一（见 utils/columnWidths），
+ * 所以这里只管相对比例，不管像素。用户拖动列头后的比例存在
+ * `watchlist_column_widths`（见 parseColumnWidths），没拖过的列用这里的默认值。
+ */
+export const DEFAULT_COLUMN_WIDTHS: Record<ColumnKey, number> = {
+  code: 76,
+  name: 190,
+  price: 100,
+  change_pct: 100,
+  change: 90,
+  volume: 90,
+  turnover: 100,
+  turnover_rate: 80,
+};
+
+/** 默认相对宽度的总和。保存拖拽结果时把整组列归一到这个总量，新增/隐藏列时比例才一致。 */
+export const COLUMN_WIDTH_TOTAL = Object.values(DEFAULT_COLUMN_WIDTHS).reduce((a, b) => a + b, 0);
+
+/** 拖拽时单列的最小渲染宽度（px）。其它列按比例联动时同样不得低于它。 */
+export const COLUMN_MIN_WIDTH_PX = 48;
+
+/** 权重合法区间（解析时夹取，防手工改坏的值）。只约束相对值，不是像素下限。 */
+export const COLUMN_WEIGHT_MIN = 1;
+export const COLUMN_WEIGHT_MAX = 10000;
+
+/** 用户覆盖的列宽权重：只存改过的列，缺键 = 用 DEFAULT_COLUMN_WIDTHS。 */
+export type ColumnWidths = Partial<Record<ColumnKey, number>>;
+
+/**
+ * 解析 `watchlist_column_widths`：JSON 对象 `{列key: 相对宽度}`。
+ *
+ * 未知列、非数值一律忽略；合法数值夹到 [COLUMN_WEIGHT_MIN, COLUMN_WEIGHT_MAX]
+ * 并取整。任何坏输入都退回空表（全部用默认权重）而不抛错 —— 与其它设置项同一契约。
+ */
+export function parseColumnWidths(raw: string | undefined): ColumnWidths {
+  if (!raw) return {};
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(raw);
+  } catch {
+    return {};
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return {};
+  const known = new Set<string>(ALL_COLUMNS.map((c) => c.key));
+  const out: ColumnWidths = {};
+  for (const [key, value] of Object.entries(parsed as Record<string, unknown>)) {
+    if (!known.has(key) || typeof value !== 'number' || !Number.isFinite(value)) continue;
+    out[key as ColumnKey] = Math.min(
+      Math.max(Math.round(value), COLUMN_WEIGHT_MIN),
+      COLUMN_WEIGHT_MAX,
+    );
+  }
+  return out;
+}
+
+/** 某列实际使用的相对宽度：有用户覆盖用覆盖值，否则用默认值。 */
+export function columnWidth(key: ColumnKey, widths: ColumnWidths): number {
+  return widths[key] ?? DEFAULT_COLUMN_WIDTHS[key];
+}
+
 export const REQUIRED_COLUMNS: ColumnKey[] = ALL_COLUMNS
   .filter((c) => 'required' in c && c.required)
   .map((c) => c.key);
