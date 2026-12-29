@@ -79,6 +79,11 @@ windows = { version = "0.62", optional = true, features = ["ApplicationModel"] }
 # 不会增加编译量。
 [target.'cfg(target_os = "linux")'.dependencies]
 dbus = "0.9"
+# Linux 诊断日志读取实际 GDK 后端与 WebKitGTK 版本（`linux_diag.rs`）。
+# gtk / webkit2gtk 本来就在 tao / wry 的依赖树里，这里只是声明成直接依赖，
+# 不增加编译量；版本与 lockfile 中 tauri 拉进来的那一份一致。
+gtk = "0.18"
+webkit2gtk = "2"
 
 
 

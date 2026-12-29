@@ -28,6 +28,24 @@ pub fn set_setting(
         e.to_string()
     })?;
 
+    // 视觉/渲染相关设置的变更记进日志，方便把 GPU 采样曲线和用户操作对上。
+    // 只放非敏感、枚举/数字类键；JSON 配置与路径类不记值。
+    const LOGGED_SETTING_KEYS: &[&str] = &[
+        crate::db::keys::THEME,
+        crate::db::keys::COLOR_SCHEME,
+        crate::db::keys::MARKET_OVERVIEW_VISIBLE,
+        crate::db::keys::TICKER_VISIBLE,
+        crate::db::keys::TICKER_TRANSPARENT,
+        crate::db::keys::TICKER_CHART_MODE,
+        crate::db::keys::TICKER_CHART_STYLE,
+        crate::db::keys::TICKER_ITEMS_PER_PAGE,
+        crate::db::keys::TICKER_ROTATE_SECONDS,
+        crate::db::keys::TICKER_KEEP_IN_SCREEN,
+    ];
+    if LOGGED_SETTING_KEYS.contains(&key.as_str()) {
+        log::info!("[settings] {} = {}", key, value);
+    }
+
     // Win32 拖拽钩子跑在原生回调里、读不到库，需要把开关镜像过去。
     crate::window_bounds::on_setting_changed(&key, &value);
 

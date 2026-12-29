@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, defineComponent, h, ref, inject, onMounted } from 'vue';
+import { computed, defineAsyncComponent, defineComponent, h, ref, inject, onMounted, watch } from 'vue';
 import { useQuoteStore } from '@/stores/quote';
 import { useSettingsStore } from '@/stores/settings';
 import type { IndexQuote } from '@/types';
@@ -55,6 +55,22 @@ const displayIndices = computed<IndexQuote[]>(() => {
 });
 
 const selectedIndex = ref<IndexQuote | null>(null);
+
+// 占位状态会播无限 pulse 动画（.placeholder-dot）；Linux 上它可能让 WebKitGTK
+// 持续整窗重绘。状态切换时落一条日志，排查 GPU 占用时能对上号（webLog 会把
+// console.warn 转进后端日志）。
+watch(
+  () => displayIndices.value.length,
+  (count) => {
+    if (count !== 0) return;
+    const reason =
+      settings.indexCodes.length === 0
+        ? 'no indices selected'
+        : 'waiting for indices data';
+    console.warn(`[IndexBar] placeholder shown (${reason}); pulse animation running`);
+  },
+  { immediate: true },
+);
 
 function handleSelect(index: IndexQuote) {
   if (selectedIndex.value?.code === index.code) {

@@ -2963,6 +2963,7 @@ dependencies = [
  "dbus",
  "dirs 7.0.0",
  "encoding_rs",
+ "gtk",
  "log",
  "raw-window-handle",
  "reqwest 0.12.28",
@@ -2980,6 +2981,7 @@ dependencies = [
  "tauri-plugin-updater",
  "thiserror 2.0.21",
  "tokio",
+ "webkit2gtk",
  "windows 0.62.2",
 ]
 
