@@ -28,6 +28,7 @@ import {
   type ColumnWidths,
 } from '@/utils/prefs';
 import { normalizeColumnWidths, resizeColumnWidths } from '@/utils/columnWidths';
+import { updateUiDiag } from '@/utils/uiDiag';
 import AddStockDialog from './AddStockDialog.vue';
 import ImportWatchlistDialog from './ImportWatchlistDialog.vue';
 import DeleteStockDialog from './DeleteStockDialog.vue';
@@ -73,6 +74,7 @@ onMounted(() => {
 });
 
 const selectedRow = ref<WatchItem | null>(null);
+watch(selectedRow, (row) => updateUiDiag({ stockDetail: row?.code ?? '' }, 'stock-detail'));
 
 // ── 列宽 ──
 // 列表始终占满容器宽度：各列按默认/用户权重等比归一到容器宽度（总和恰好等于

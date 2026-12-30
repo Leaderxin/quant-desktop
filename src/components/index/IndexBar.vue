@@ -7,6 +7,7 @@ import IndexCard from './IndexCard.vue';
 import DetailLoading from '@/components/detail/DetailLoading.vue';
 import { prefetchWhenIdle } from '@/utils/prefetch';
 import { CLEAR_INDEX_DETAIL_KEY } from '@/utils/keys';
+import { updateUiDiag } from '@/utils/uiDiag';
 
 /**
  * 指数详情同样懒加载：它复用 KLineChart，会把 klinecharts 带进首屏。
@@ -56,20 +57,24 @@ const displayIndices = computed<IndexQuote[]>(() => {
 
 const selectedIndex = ref<IndexQuote | null>(null);
 
-// 占位状态会播无限 pulse 动画（.placeholder-dot）；Linux 上它可能让 WebKitGTK
-// 持续整窗重绘。状态切换时落一条日志，排查 GPU 占用时能对上号（webLog 会把
-// console.warn 转进后端日志）。
+// 把指数区状态 / 详情面板状态同步进 UI 诊断日志（随状态变化与 60s heartbeat 记账）。
 watch(
   () => displayIndices.value.length,
   (count) => {
-    if (count !== 0) return;
     const reason =
-      settings.indexCodes.length === 0
-        ? 'no indices selected'
-        : 'waiting for indices data';
-    console.warn(`[IndexBar] placeholder shown (${reason}); pulse animation running`);
+      count > 0
+        ? ''
+        : settings.indexCodes.length === 0
+          ? 'no-indices-selected'
+          : 'waiting-for-indices-data';
+    updateUiDiag({ indexPlaceholder: reason }, 'index-placeholder');
   },
   { immediate: true },
+);
+
+watch(
+  selectedIndex,
+  (index) => updateUiDiag({ indexDetail: index?.code ?? '' }, 'index-detail'),
 );
 
 function handleSelect(index: IndexQuote) {

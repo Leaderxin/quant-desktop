@@ -65,7 +65,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 - 没有 XWayland 时留在 Wayland（置顶失效但能启动）；`QUANT_BACKEND=x11|wayland` 可手动覆盖，`wayland` 会清掉启动器留下的 `GDK_BACKEND`；`QUANT_BACKEND_REEXEC=1` 防重入。
 - 自启环境常缺 `XAUTHORITY`，模块会尽力扫 `$XDG_RUNTIME_DIR/.mutter-Xwaylandauth*`；真正的兜底是上面的候选列表。
 - 启动日志有一行 `启动后端: … | 会话 … | QUANT_BACKEND=auto | 原因`；exec 失败会记「已退回」。该模块只在 Linux 编译，由 CI 的 `backend-linux` job 覆盖（Windows 的 cargo test 看不到）。
-- 渲染排查日志在 [linux_diag.rs](src-tauri/src/linux_diag.rs)：启动时记 `[linux-diag]` 环境快照（WebKitGTK 版本、实际 GDK 后端/rgba_visual、`WEBKIT_*` 覆盖变量、`/sys/class/drm` 驱动与 `gpu_busy_percent`、`/dev/dri/renderD*` 可打开性、两个窗口可见性/尺寸/缩放与行情条透明设置），之后每 60s 汇总一条 GPU 采样（带主窗口/行情条可见性与 RSS；峰值 <10% 落 debug）。只读探测，不改变渲染行为。
+- 渲染排查日志在 [linux_diag.rs](src-tauri/src/linux_diag.rs)：启动时记 `[linux-diag]` 环境快照（WebKitGTK 版本、实际 GDK 后端/rgba_visual、`WEBKIT_*` 覆盖变量、`/sys/class/drm` 驱动与 `gpu_busy_percent`、`/dev/dri/renderD*` 可打开性、两个窗口可见性/焦点/尺寸/缩放与行情条透明设置），之后每 60s 汇总一条 GPU 采样（带主窗口/行情条焦点与尺寸、进程 RSS；峰值 <10% 落 debug），同时扫描 `/proc/*/fdinfo` 的 `drm-client-id` + `drm-engine-*` 记一条 `gpu-clients` 归因（各进程 GPU 引擎时间与占比）。前端 [uiDiag.ts](src/utils/uiDiag.ts) 在主窗口同步记 `[ui]` 状态变化与 60s heartbeat（当前视图、打开的个股/指数详情、概览是否展开、指数占位原因、窗口焦点/可见性）。只读探测，不改变渲染行为。
 - 附带好处：X11 下 `outer_position()` 有真实坐标，`ticker_x/ticker_y` 位置记忆才生效。
 
 为什么不做原生 Wayland 置顶（协议缺失、Mutter 不实现 layer-shell、各桌面方案）的完整调研与对照表见 [linux_backend.rs](src-tauri/src/linux_backend.rs) 的模块文档，别再重复调研。
