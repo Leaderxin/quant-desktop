@@ -133,7 +133,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 
 **`commands/`** — IPC 处理函数，全部在 `lib.rs` 注册：
 
-- `quote.rs` — `get_quotes`/`get_indices` 读缓存；`get_depth`/`get_intraday`/`get_kline` 走活跃源，分时与 K 线在活跃源失败/数据不足时回退备用源。
+- `quote.rs` — `get_quotes`/`get_indices` 读缓存；`get_depth`/`get_intraday`/`get_kline` 走活跃源，分时与 K 线在活跃源失败/数据不足时回退备用源。日/周/月 K 最新一根缺今天时（新浪盘中不含当天柱、或回退新浪），用同一数据源的实时报价合成当天柱补进序列（`fetch_today_bar` 校验报价自带交易日等于北京今天；周/月 K 同周期就地合并，历史翻页 `end_date` 请求不补）；回退源记 info 日志。前端 K 线日期由 [klineTime.ts](src/utils/klineTime.ts) 按本机时区构造时间戳，不用 `new Date("YYYY-MM-DD")`（UTC 解析会让 UTC 以西时区显示前移一天）。
 - `watchlist.rs` — `get_watchlist` 一次返回 `WatchlistSnapshot { items, groups, default_group_id }`，`groups[].watch_ids` 带有序成员，切分组是纯本地过滤。池/归属/组内排序/分组/行情条范围各组命令见文件；组内排序一律按 `(group_id, watch_id)` 定位。写操作后发 `watchlist-changed`。
 - `settings.rs` — 键值读写、老板键、切数据源（**先落库再切**，否则重启会回退）、数据源与指数池列表、便携/商店标志。
 - `autostart.rs` — 非商店版走 registry Run key；Store 版走 StartupTask WinRT。

@@ -46,6 +46,7 @@ const { invokeMock } = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
 import { useChart } from './useChart';
+import { parseKlineTimestamp } from '@/utils/klineTime';
 import type { MainOverlayType, SubIndicatorType } from '@/types';
 
 function bar(date: string, close: number) {
@@ -164,7 +165,7 @@ describe('useChart 切股丢弃旧请求', () => {
     expect(forwarded).not.toBeNull();
     expect(forwarded![0]).toMatchObject({
       close: 5,
-      timestamp: new Date('2000-01-04').getTime(),
+      timestamp: parseKlineTimestamp('2000-01-04'),
     });
   });
 
@@ -194,7 +195,7 @@ describe('useChart 切股丢弃旧请求', () => {
     expect(forwarded).toHaveLength(1);
     expect(forwarded![0]).toMatchObject({
       close: 5,
-      timestamp: new Date('2000-01-04').getTime(),
+      timestamp: parseKlineTimestamp('2000-01-04'),
     });
   });
 

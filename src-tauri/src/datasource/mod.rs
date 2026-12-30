@@ -258,6 +258,17 @@ pub trait DataSource: Send + Sync {
         Ok(vec![])
     }
 
+    /// 从实时报价合成「今天」尚未收盘的日 K 柱。仅当报价接口自己给出的交易日
+    /// 等于北京时间的今天（排除周末/节假日/停牌导致的陈旧报价）且 OHLC 有效时
+    /// 返回 Some。用于补齐新浪日/周/月 K 盘中不含当天柱的缺口。
+    async fn fetch_today_bar(
+        &self,
+        _code: &str,
+        _market: &str,
+    ) -> Option<crate::domain::KLineData> {
+        None
+    }
+
     /// Health check
     async fn health_check(&self) -> Result<bool, AppError>;
 }
