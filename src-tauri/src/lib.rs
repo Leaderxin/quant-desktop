@@ -363,7 +363,10 @@ pub fn set_ticker_visible(
 
     if !visible {
         window.hide().map_err(|e| e.to_string())?;
-        let _ = db.set_setting(keys::TICKER_VISIBLE, "0");
+        log::info!("[ticker] hidden");
+        if let Err(e) = db.set_setting(keys::TICKER_VISIBLE, "0") {
+            log::warn!("Failed to persist ticker_visible=0: {}", e);
+        }
         return Ok(());
     }
 
@@ -374,6 +377,7 @@ pub fn set_ticker_visible(
     set_ticker_size(&window, crate::datasource::TICKER_WIDTH, height);
 
     window.show().map_err(|e| e.to_string())?;
+    log::info!("[ticker] shown");
     let _ = window.set_always_on_top(true);
     let _ = window.set_skip_taskbar(true);
     apply_tool_window_style(&window);
@@ -382,7 +386,9 @@ pub fn set_ticker_visible(
     // 负坐标扩展屏、任务栏与拔屏后的回退都在 window_bounds 里处理。
     window_bounds::restore_ticker_position(&window, db, height);
 
-    let _ = db.set_setting(keys::TICKER_VISIBLE, "1");
+    if let Err(e) = db.set_setting(keys::TICKER_VISIBLE, "1") {
+        log::warn!("Failed to persist ticker_visible=1: {}", e);
+    }
     Ok(())
 }
 
@@ -597,8 +603,9 @@ pub fn run() {
                     move |app, event| {
                     match event.id().as_ref() {
                         "show" => {
-                            if let Err(e) = show_main_window(app) {
-                                log::warn!("Failed to show main window: {}", e);
+                            match show_main_window(app) {
+                                Ok(()) => log::info!("[tray] show main window"),
+                                Err(e) => log::warn!("Failed to show main window: {}", e),
                             }
                         }
                         "settings" => {
@@ -658,6 +665,7 @@ pub fn run() {
                             });
                         }
                         "quit" => {
+                            log::info!("[tray] quit requested");
                             if let Some(w) = app.get_webview_window("main") { let _ = w.close(); }
                             if let Some(w) = app.get_webview_window("ticker") { let _ = w.close(); }
                             let handle = app.clone();
@@ -683,9 +691,14 @@ pub fn run() {
                             // 点托盘本想把窗口叫回来，窗口反倒不见了。
                             let minimized = window.is_minimized().unwrap_or(false);
                             if window.is_visible().unwrap_or(false) && !minimized {
-                                let _ = window.hide();
+                                match window.hide() {
+                                    Ok(()) => log::info!("[tray] main hidden to tray"),
+                                    Err(e) => log::warn!("Failed to hide main window: {}", e),
+                                }
                             } else if let Err(e) = show_main_window(app) {
                                 log::warn!("Failed to show main window: {}", e);
+                            } else {
+                                log::info!("[tray] show main window");
                             }
                         }
                     }
@@ -709,7 +722,9 @@ pub fn run() {
                             let is_vis = main_clone.is_visible().unwrap_or(false);
                             if is_vis && !is_min {
                                 let is_max = main_clone.is_maximized().unwrap_or(false);
-                                let _ = db_clone.set_setting(keys::WINDOW_MAXIMIZED, if is_max { "1" } else { "0" });
+                                if let Err(e) = db_clone.set_setting(keys::WINDOW_MAXIMIZED, if is_max { "1" } else { "0" }) {
+                                    log::warn!("Failed to save window_maximized on close: {}", e);
+                                }
                                 if !is_max {
                                     if let Ok(pos) = main_clone.outer_position() {
                                         if let Err(e) = db_clone.set_setting(keys::WINDOW_X, &pos.x.to_string()) {
@@ -729,7 +744,10 @@ pub fn run() {
                                     }
                                 }
                             }
-                            let _ = main_clone.hide();
+                            match main_clone.hide() {
+                                Ok(()) => log::info!("[window] main hidden to tray"),
+                                Err(e) => log::warn!("Failed to hide main window: {}", e),
+                            }
                         }
                         tauri::WindowEvent::Moved(_) | tauri::WindowEvent::Resized(_) => {
                             if main_clone.is_minimized().unwrap_or(false)
@@ -751,13 +769,21 @@ pub fn run() {
                                     return;
                                 }
                                 if let Ok(pos) = main.outer_position() {
-                                    let _ = db.set_setting(keys::WINDOW_X, &pos.x.to_string());
-                                    let _ = db.set_setting(keys::WINDOW_Y, &pos.y.to_string());
+                                    if let Err(e) = db.set_setting(keys::WINDOW_X, &pos.x.to_string()) {
+                                        log::warn!("Failed to save window_x: {}", e);
+                                    }
+                                    if let Err(e) = db.set_setting(keys::WINDOW_Y, &pos.y.to_string()) {
+                                        log::warn!("Failed to save window_y: {}", e);
+                                    }
                                 }
                                 if let Ok(size) = main.outer_size() {
                                     if size.width > 0 && size.height > 0 {
-                                        let _ = db.set_setting(keys::WINDOW_WIDTH, &size.width.to_string());
-                                        let _ = db.set_setting(keys::WINDOW_HEIGHT, &size.height.to_string());
+                                        if let Err(e) = db.set_setting(keys::WINDOW_WIDTH, &size.width.to_string()) {
+                                            log::warn!("Failed to save window_width: {}", e);
+                                        }
+                                        if let Err(e) = db.set_setting(keys::WINDOW_HEIGHT, &size.height.to_string()) {
+                                            log::warn!("Failed to save window_height: {}", e);
+                                        }
                                     }
                                 }
                             });

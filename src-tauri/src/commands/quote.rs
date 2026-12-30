@@ -68,7 +68,13 @@ pub async fn get_intraday(
             continue;
         }
         match source.fetch_minute_data(&code, &market).await {
-            Ok(data) if !data.is_empty() => return Ok(data),
+            Ok(data) if !data.is_empty() => {
+                log::debug!(
+                    "Intraday {}:{} fell back from active source {} to {}",
+                    market, code, active_name, name
+                );
+                return Ok(data);
+            }
             Ok(_) => {}
             Err(e) => crate::logging::warn_throttled(
                 &format!("quote.intraday-fallback:{}:{}:{}", name, market, code),
