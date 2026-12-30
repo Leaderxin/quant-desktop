@@ -269,6 +269,11 @@ static THEME_PINNED: std::sync::atomic::AtomicBool =
 #[derive(Debug, Clone, Copy)]
 pub struct PortableMode(pub bool);
 
+/// 应用数据目录（日志与数据库所在）。由 setup 计算后托管，导出日志等命令
+/// 直接复用；不要在命令里重算 portable.dat 路径，两边迟早会漂。
+#[derive(Debug, Clone)]
+pub struct AppDataDir(pub std::path::PathBuf);
+
 /// 把主窗口显示出来并聚焦 —— 托盘(菜单项与左键)和行情条的
 /// `show_main_window` 命令共用这一份实现。
 ///
@@ -498,6 +503,8 @@ pub fn run() {
                     app_dir
                 );
             }
+
+            app.manage(AppDataDir(app_dir.clone()));
 
             let db = Arc::new(Database::open(app_dir).expect("Failed to open database"));
             log::info!("Database opened successfully");
@@ -1010,6 +1017,7 @@ pub fn run() {
             commands::updater::install_update,
             commands::updater::is_trading_session,
             commands::log::log_event,
+            commands::log::export_logs,
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start application");

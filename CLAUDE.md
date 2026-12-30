@@ -188,6 +188,7 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 - **本机时区**；**追加写 + 2MB 轮转**（启动与运行期都检查，改名 `.log.1`）；级别由 `QUANT_LOG` 覆盖（默认 info）；panic hook 落一条 error（release 是 GUI，stderr 不可见）。
 - 前端经 `log_event` 落同一份文件，前缀 `[web] [main|ticker]`；[bootstrapLog.ts](src/bootstrapLog.ts) 必须排在 App / TickerBar 的 import 之前（静态 import 先求值整张依赖图）。捕获 `console.error/warn`、`window.onerror`、`unhandledrejection`；同一句 5 秒内只转发一次，单条封顶 4000 字符。
 - 高频轮询失败一律 `logging::warn_throttled`（同 key 5 分钟一条，抑制的仍在 debug）；跨窗口事件走 `events::emit_or_warn`；自选写库失败 warn、破坏性操作 info、导入每次一行汇总。
+- 设置页「关于」里的「导出日志」走 `export_logs`（[commands/log.rs](src-tauri/src/commands/log.rs)）：前端 `save()` 选路径，后端把 `quant-desktop.log` 与 `.log.1` 打成一个 stored zip 并附 `export-info.txt`。zip 格式手写（CRC-32 + 本地头/中央目录/EOCD），**不要**加 `zip` 依赖 —— zip 9 默认 features 会要求 `aes ^0.9` 预发布版，当前 lockfile 解析不了；日志导出也不含数据库/自选数据。
 
 ### 默认设置
 
