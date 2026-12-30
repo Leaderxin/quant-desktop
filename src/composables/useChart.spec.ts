@@ -96,6 +96,25 @@ describe('useChart 切股丢弃旧请求', () => {
     vi.clearAllMocks();
   });
 
+  it('图表样式关闭 area 端点动画但保留静态端点（避免持续整帧重绘）', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd !== 'get_kline') return undefined;
+      return A_MAIN;
+    });
+    const { api } = mountChart();
+    await api.initChart('daily');
+    const styles = ((mocks.chart as any).setStyles as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0],
+    );
+    expect(
+      styles.some(
+        (style: any) =>
+          style?.candle?.area?.point?.animation === false &&
+          style?.candle?.area?.point?.show === true,
+      ),
+    ).toBe(true);
+  });
+
   afterEach(() => {
     teardown?.();
     teardown = null;
