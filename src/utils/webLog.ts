@@ -93,17 +93,6 @@ export function createWebLogger(
 }
 
 /**
- * 手动落一条 info 诊断日志（带窗口来源前缀）。
- * 只用于低频排查事件（窗口焦点、面板开关等）；IPC 失败静默吞掉，避免日志本身出错。
- */
-export function logWebInfo(source: string, message: string): void {
-  void invoke('log_event', {
-    level: 'info',
-    message: `[${source}] ${message}`,
-  }).catch(() => {});
-}
-
-/**
  * 安装日志桥。入口（主窗口 / 行情条）各调一次，`source` 用来区分两个窗口。
  */
 export function installWebLogging(source: WebLogSource = 'main'): void {

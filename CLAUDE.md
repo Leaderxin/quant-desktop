@@ -65,7 +65,6 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 - 没有 XWayland 时留在 Wayland（置顶失效但能启动）；`QUANT_BACKEND=x11|wayland` 可手动覆盖，`wayland` 会清掉启动器留下的 `GDK_BACKEND`；`QUANT_BACKEND_REEXEC=1` 防重入。
 - 自启环境常缺 `XAUTHORITY`，模块会尽力扫 `$XDG_RUNTIME_DIR/.mutter-Xwaylandauth*`；真正的兜底是上面的候选列表。
 - 启动日志有一行 `启动后端: … | 会话 … | QUANT_BACKEND=auto | 原因`；exec 失败会记「已退回」。该模块只在 Linux 编译，由 CI 的 `backend-linux` job 覆盖（Windows 的 cargo test 看不到）。
-- 渲染排查日志在 [linux_diag.rs](src-tauri/src/linux_diag.rs)：启动时记 `[linux-diag]` 环境快照（WebKitGTK 版本、实际 GDK 后端/rgba_visual、`WEBKIT_*` 覆盖变量、`/sys/class/drm` 驱动与 `gpu_busy_percent`、`/dev/dri/renderD*` 可打开性、两个窗口可见性/焦点/尺寸/缩放与行情条透明设置），之后每 60s 汇总一条 GPU 采样（带主窗口/行情条焦点与尺寸、进程 RSS；峰值 <10% 落 debug），同时扫描 `/proc/*/fdinfo` 的 `drm-client-id` + `drm-engine-*` 记一条 `gpu-clients` 归因（各进程 GPU 引擎时间与占比）。前端 [uiDiag.ts](src/utils/uiDiag.ts) 在主窗口同步记 `[ui]` 状态变化与 60s heartbeat（当前视图、打开的个股/指数详情、概览是否展开、指数占位原因、窗口焦点/可见性）。只读探测，不改变渲染行为。
 - 附带好处：X11 下 `outer_position()` 有真实坐标，`ticker_x/ticker_y` 位置记忆才生效。
 
 为什么不做原生 Wayland 置顶（协议缺失、Mutter 不实现 layer-shell、各桌面方案）的完整调研与对照表见 [linux_backend.rs](src-tauri/src/linux_backend.rs) 的模块文档，别再重复调研。
@@ -189,7 +188,6 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 - **本机时区**；**追加写 + 2MB 轮转**（启动与运行期都检查，改名 `.log.1`）；级别由 `QUANT_LOG` 覆盖（默认 info）；panic hook 落一条 error（release 是 GUI，stderr 不可见）。
 - 前端经 `log_event` 落同一份文件，前缀 `[web] [main|ticker]`；[bootstrapLog.ts](src/bootstrapLog.ts) 必须排在 App / TickerBar 的 import 之前（静态 import 先求值整张依赖图）。捕获 `console.error/warn`、`window.onerror`、`unhandledrejection`；同一句 5 秒内只转发一次，单条封顶 4000 字符。
 - 高频轮询失败一律 `logging::warn_throttled`（同 key 5 分钟一条，抑制的仍在 debug）；跨窗口事件走 `events::emit_or_warn`；自选写库失败 warn、破坏性操作 info、导入每次一行汇总。
-- 设置页「关于」里的「导出日志」走 `export_logs`（[commands/log.rs](src-tauri/src/commands/log.rs)）：前端 `save()` 选路径，后端把 `quant-desktop.log` 与 `.log.1` 打成一个 stored zip 并附 `export-info.txt`。zip 格式手写（CRC-32 + 本地头/中央目录/EOCD），**不要**加 `zip` 依赖 —— zip 9 默认 features 会要求 `aes ^0.9` 预发布版，当前 lockfile 解析不了；日志导出也不含数据库/自选数据。
 
 ### 默认设置
 

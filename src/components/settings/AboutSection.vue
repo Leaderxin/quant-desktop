@@ -5,9 +5,6 @@
 // 更新说明来自仓库根目录的 CHANGELOG.md，构建时以 ?raw 内联 —— 离线可用、
 // 与安装包版本严格一致（在线拉取会拿到比安装包新的日志，看着像撒谎）。
 import { computed, onMounted, ref } from 'vue';
-import { invoke } from '@tauri-apps/api/core';
-import { save } from '@tauri-apps/plugin-dialog';
-import { useMessage } from 'naive-ui';
 import { getVersion } from '@tauri-apps/api/app';
 import { useSettingsStore } from '@/stores/settings';
 import { useUpdaterStore } from '@/stores/updater';
@@ -24,7 +21,6 @@ import changelogRaw from '../../../CHANGELOG.md?raw';
 const settings = useSettingsStore();
 const updater = useUpdaterStore();
 const { manualCheck } = useUpdateCheck();
-const message = useMessage();
 
 const appVersion = ref('');
 
@@ -72,30 +68,6 @@ const checkLabel = computed(() => {
   if (updater.isUpToDate) return '已是最新版本';
   return '检查更新';
 });
-
-// ── 导出日志 ──
-// 后端把当前日志与上一份轮转日志压成 zip；路径由原生保存对话框让用户选。
-const exportingLogs = ref(false);
-
-async function exportLogs() {
-  if (exportingLogs.value) return;
-  exportingLogs.value = true;
-  try {
-    const path = await save({
-      title: '导出日志',
-      defaultPath: 'QuantDesktop-日志.zip',
-      filters: [{ name: 'ZIP 压缩包', extensions: ['zip'] }],
-    });
-    if (!path) return;
-    const saved = await invoke<string>('export_logs', { path });
-    message.success(`日志已导出：${saved}`);
-  } catch (e) {
-    message.error(`导出日志失败: ${e}`);
-    console.error('[AboutSection] export_logs failed:', e);
-  } finally {
-    exportingLogs.value = false;
-  }
-}
 
 // ── 更新说明 ──
 /** 展示最近 N 个版本；再多就该去 GitHub 看完整日志了。 */
@@ -147,18 +119,6 @@ const recentEntries = computed(() => parseChangelog(changelogRaw).slice(0, RECEN
           description="便携版不自带自动更新，下载新版本解压覆盖即可，自选数据不会丢"
         >
           <button class="link-btn" type="button" @click="openExternal(RELEASES_URL)">前往 GitHub Releases</button>
-        </SettingsRow>
-
-        <SettingsRow
-          title="导出日志"
-          description="将运行日志与上一份轮转日志打包为 zip，便于反馈问题；不包含自选与账户数据"
-        >
-          <button
-            class="link-btn"
-            type="button"
-            :disabled="exportingLogs"
-            @click="exportLogs"
-          >{{ exportingLogs ? '导出中...' : '导出日志' }}</button>
         </SettingsRow>
       </div>
     </div>
@@ -296,12 +256,6 @@ const recentEntries = computed(() => parseChangelog(changelogRaw).slice(0, RECEN
 .link-btn:hover {
   border-color: var(--color-accent);
   color: var(--color-accent);
-}
-.link-btn:disabled {
-  opacity: 0.6;
-  cursor: not-allowed;
-  border-color: var(--color-border-1);
-  color: var(--color-text-secondary);
 }
 .link-btn:focus-visible {
   outline: 2px solid var(--color-accent);

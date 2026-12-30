@@ -4,13 +4,12 @@ import IndexBar from '@/components/index/IndexBar.vue';
 import MarketOverviewPanel from '@/components/market/MarketOverviewPanel.vue';
 import WatchlistTable from '@/components/watchlist/WatchlistTable.vue';
 import StatusBar from './StatusBar.vue';
-import { defineAsyncComponent, onMounted, onUnmounted, provide, ref, watch } from 'vue';
+import { defineAsyncComponent, onMounted, onUnmounted, provide, ref } from 'vue';
 import { listen, type UnlistenFn } from '@tauri-apps/api/event';
 import { useSettingsStore } from '@/stores/settings';
 import { CircleAlert, RefreshCw, TriangleAlert } from '@lucide/vue';
 import { prefetchWhenIdle } from '@/utils/prefetch';
 import { CLEAR_INDEX_DETAIL_KEY } from '@/utils/keys';
-import { updateUiDiag } from '@/utils/uiDiag';
 import SettingsFallback from '@/components/settings/SettingsFallback.vue';
 
 // 设置页低频、体量大（NModal/NSelect/NSwitch 等只有它用），不进首屏。
@@ -42,9 +41,6 @@ const settings = useSettingsStore();
  *   设置重新应用 —— 否则改完默认排序得重启应用才看得到效果。
  */
 const showSettings = ref(false);
-watch(showSettings, (open) => {
-  updateUiDiag({ view: open ? 'settings' : 'main' }, 'view');
-});
 
 const clearIndexDetailFn = ref<(() => void) | null>(null);
 const clearStockDetailFn = ref<(() => void) | null>(null);

@@ -1,16 +1,11 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, watch } from 'vue';
+import { computed, onMounted, onUnmounted } from 'vue';
 import { useMarketStore, type MarketDirection } from '@/stores/market';
 import type { SectorItem } from '@/types';
 import { formatAmount, formatTurnoverDelta } from '@/utils/format';
 import { ChevronDown } from '@lucide/vue';
-import { updateUiDiag } from '@/utils/uiDiag';
 
 const market = useMarketStore();
-watch(
-  () => market.expanded,
-  (expanded) => updateUiDiag({ overviewExpanded: expanded }, 'overview-expanded'),
-);
 
 const turnoverText = computed(() => formatAmount(market.overview?.turnover));
 /** 较昨日同期的增量：后端拿不到（盘前 / 休市 / 接口异常）时是 null，整块隐藏 */

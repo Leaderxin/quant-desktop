@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, defineComponent, h, ref, inject, onMounted, watch } from 'vue';
+import { computed, defineAsyncComponent, defineComponent, h, ref, inject, onMounted } from 'vue';
 import { useQuoteStore } from '@/stores/quote';
 import { useSettingsStore } from '@/stores/settings';
 import type { IndexQuote } from '@/types';
@@ -7,7 +7,6 @@ import IndexCard from './IndexCard.vue';
 import DetailLoading from '@/components/detail/DetailLoading.vue';
 import { prefetchWhenIdle } from '@/utils/prefetch';
 import { CLEAR_INDEX_DETAIL_KEY } from '@/utils/keys';
-import { updateUiDiag } from '@/utils/uiDiag';
 
 /**
  * 指数详情同样懒加载：它复用 KLineChart，会把 klinecharts 带进首屏。
@@ -56,26 +55,6 @@ const displayIndices = computed<IndexQuote[]>(() => {
 });
 
 const selectedIndex = ref<IndexQuote | null>(null);
-
-// 把指数区状态 / 详情面板状态同步进 UI 诊断日志（随状态变化与 60s heartbeat 记账）。
-watch(
-  () => displayIndices.value.length,
-  (count) => {
-    const reason =
-      count > 0
-        ? ''
-        : settings.indexCodes.length === 0
-          ? 'no-indices-selected'
-          : 'waiting-for-indices-data';
-    updateUiDiag({ indexPlaceholder: reason }, 'index-placeholder');
-  },
-  { immediate: true },
-);
-
-watch(
-  selectedIndex,
-  (index) => updateUiDiag({ indexDetail: index?.code ?? '' }, 'index-detail'),
-);
 
 function handleSelect(index: IndexQuote) {
   if (selectedIndex.value?.code === index.code) {

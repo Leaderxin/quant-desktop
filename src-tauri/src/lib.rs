@@ -6,9 +6,6 @@ pub mod commands;
 /// Linux 启动后端（Wayland → XWayland），见模块内说明。
 #[cfg(target_os = "linux")]
 mod linux_backend;
-/// Linux 渲染 / GPU 诊断日志（`test` 下也在 Windows 跑纯解析用例）。
-#[cfg(any(target_os = "linux", test))]
-mod linux_diag;
 pub mod hotkey;
 pub mod import;
 pub mod events;
@@ -272,11 +269,6 @@ static THEME_PINNED: std::sync::atomic::AtomicBool =
 #[derive(Debug, Clone, Copy)]
 pub struct PortableMode(pub bool);
 
-/// 应用数据目录（日志与数据库所在）。由 setup 计算后托管，导出日志等命令
-/// 直接复用；不要在命令里重算 portable.dat 路径，两边迟早会漂。
-#[derive(Debug, Clone)]
-pub struct AppDataDir(pub std::path::PathBuf);
-
 /// 把主窗口显示出来并聚焦 —— 托盘(菜单项与左键)和行情条的
 /// `show_main_window` 命令共用这一份实现。
 ///
@@ -366,7 +358,6 @@ pub fn set_ticker_visible(
 
     if !visible {
         window.hide().map_err(|e| e.to_string())?;
-        log::info!("[ticker] hidden");
         let _ = db.set_setting(keys::TICKER_VISIBLE, "0");
         return Ok(());
     }
@@ -378,7 +369,6 @@ pub fn set_ticker_visible(
     set_ticker_size(&window, crate::datasource::TICKER_WIDTH, height);
 
     window.show().map_err(|e| e.to_string())?;
-    log::info!("[ticker] shown");
     let _ = window.set_always_on_top(true);
     let _ = window.set_skip_taskbar(true);
     apply_tool_window_style(&window);
@@ -508,7 +498,6 @@ pub fn run() {
                     app_dir
                 );
             }
-            app.manage(AppDataDir(app_dir.clone()));
 
             let db = Arc::new(Database::open(app_dir).expect("Failed to open database"));
             log::info!("Database opened successfully");
@@ -972,14 +961,6 @@ pub fn run() {
             // 那个窗口」确定存在。
             hotkey::register_from_db(app.handle());
 
-            // Linux 渲染诊断：窗口已恢复可见性，日志里记下会话/后端/WebKitGTK/
-            // GPU 节点与窗口状态，并开始每 60s 的 GPU 采样。
-            #[cfg(target_os = "linux")]
-            {
-                linux_diag::log_startup(app.handle(), db.as_ref());
-                linux_diag::spawn_gpu_sampler(app.handle().clone());
-            }
-
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -1029,7 +1010,6 @@ pub fn run() {
             commands::updater::install_update,
             commands::updater::is_trading_session,
             commands::log::log_event,
-            commands::log::export_logs,
         ])
         .run(tauri::generate_context!())
         .expect("Failed to start application");
