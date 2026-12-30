@@ -46,6 +46,7 @@ const { invokeMock } = vi.hoisted(() => ({
 vi.mock('@tauri-apps/api/core', () => ({ invoke: invokeMock }));
 
 import { useChart } from './useChart';
+import { parseKlineTimestamp } from '@/utils/klineTime';
 import type { MainOverlayType, SubIndicatorType } from '@/types';
 
 function bar(date: string, close: number) {
@@ -93,6 +94,25 @@ describe('useChart 切股丢弃旧请求', () => {
     setActivePinia(createPinia());
     mocks.state.loader = null;
     vi.clearAllMocks();
+  });
+
+  it('图表样式关闭 area 端点动画但保留静态端点（避免持续整帧重绘）', async () => {
+    invokeMock.mockImplementation(async (cmd: string) => {
+      if (cmd !== 'get_kline') return undefined;
+      return A_MAIN;
+    });
+    const { api } = mountChart();
+    await api.initChart('daily');
+    const styles = ((mocks.chart as any).setStyles as ReturnType<typeof vi.fn>).mock.calls.map(
+      (call) => call[0],
+    );
+    expect(
+      styles.some(
+        (style: any) =>
+          style?.candle?.area?.point?.animation === false &&
+          style?.candle?.area?.point?.show === true,
+      ),
+    ).toBe(true);
   });
 
   afterEach(() => {
@@ -164,7 +184,7 @@ describe('useChart 切股丢弃旧请求', () => {
     expect(forwarded).not.toBeNull();
     expect(forwarded![0]).toMatchObject({
       close: 5,
-      timestamp: new Date('2000-01-04').getTime(),
+      timestamp: parseKlineTimestamp('2000-01-04'),
     });
   });
 
@@ -194,7 +214,7 @@ describe('useChart 切股丢弃旧请求', () => {
     expect(forwarded).toHaveLength(1);
     expect(forwarded![0]).toMatchObject({
       close: 5,
-      timestamp: new Date('2000-01-04').getTime(),
+      timestamp: parseKlineTimestamp('2000-01-04'),
     });
   });
 

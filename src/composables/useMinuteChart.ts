@@ -293,6 +293,9 @@ export function useMinuteChart(options: {
         area: {
           lineSize: 1.5,
           lineColor: color,
+          // 端点标记跟随价格线颜色，且保持静态（animation 必须为 false，
+          // 否则 klinecharts 会启动无限涟漪动画持续整帧重绘，见 useChartCore）
+          point: { show: true, animation: false, color },
           // 渐变方向与内置默认一致：offset 0 在底部、1 靠近曲线
           backgroundColor: [
             { offset: 0, color: hexToRgba(color, 0.02) },

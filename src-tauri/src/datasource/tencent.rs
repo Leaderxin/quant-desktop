@@ -84,6 +84,53 @@ fn parse_kline_bar(
     })
 }
 
+/// 从腾讯实时行情行合成今天尚未收盘的日 K 柱。
+/// 只有行情行自带的成交日期（fields[30] 形如 `20261230150000`）等于 `today`
+/// 时才接受，周末/节假日拿到的上一交易日旧报价会被丢弃。
+fn parse_today_bar_line(line: &str, today: &str) -> Option<KLineData> {
+    let eq_pos = line.find('=')?;
+    let code_raw = line[..eq_pos].strip_prefix("v_")?;
+    let quote_start = line[eq_pos + 1..].find('"')? + eq_pos + 2;
+    let quote_end = line[quote_start..].find('"')?;
+    let data = &line[quote_start..quote_start + quote_end];
+    let fields: Vec<&str> = data.split('~').collect();
+    if fields.len() <= 37 {
+        return None;
+    }
+    let date_raw = fields[30].trim();
+    let bytes = date_raw.as_bytes();
+    if bytes.len() < 8 || !bytes[..8].iter().all(u8::is_ascii_digit) {
+        return None;
+    }
+    let date = format!("{}-{}-{}", &date_raw[0..4], &date_raw[4..6], &date_raw[6..8]);
+    if date != today {
+        return None;
+    }
+    let open: f64 = fields[5].parse().ok()?;
+    let close: f64 = fields[3].parse().ok()?;
+    let high: f64 = fields[33].parse().ok()?;
+    let low: f64 = fields[34].parse().ok()?;
+    if open <= 0.0 || close <= 0.0 || high <= 0.0 || low <= 0.0 {
+        return None;
+    }
+    let volume_raw = fields[6].parse::<u64>().unwrap_or(0);
+    let volume = if volume_in_shares(code_raw) {
+        volume_raw
+    } else {
+        super::normalize_volume(volume_raw)
+    };
+    let turnover_raw = fields[37].parse::<f64>().unwrap_or(0.0);
+    Some(KLineData {
+        date,
+        open,
+        high,
+        low,
+        close,
+        volume,
+        turnover: (super::normalize_turnover(turnover_raw) * 100.0).round() / 100.0,
+    })
+}
+
 pub struct TencentAdapter;
 
 /// 腾讯接口的成交量单位随板块变化：科创板（688/689）直接给**股**，其余板块
@@ -522,6 +569,30 @@ impl DataSource for TencentAdapter {
         Ok(data)
     }
 
+    async fn fetch_today_bar(&self, code: &str, market: &str) -> Option<KLineData> {
+        let tc_code = if code.starts_with("s_") {
+            code[2..].to_string()
+        } else {
+            Self::code_to_tencent(code, market)
+        };
+        let url = format!("{}{}", TENCENT_URL, tc_code);
+        let resp = headers::with_browser_headers(
+            super::shared_client().get(&url),
+            "https://gu.qq.com",
+        )
+        .send()
+        .await
+        .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body_bytes = resp.bytes().await.ok()?;
+        let (body, _, _) = GBK.decode(&body_bytes);
+        let today = crate::datasource::market_clock::beijing_today();
+        body.lines()
+            .find_map(|line| parse_today_bar_line(line, &today))
+    }
+
     async fn fetch_depth(
         &self,
         code: &str,
@@ -758,5 +829,50 @@ mod tests {
         .unwrap();
         let out = parse_kline_bar(val.as_array().unwrap(), None, true).unwrap();
         assert_eq!(out.volume, 22_573_753);
+    }
+    fn today_quote_line(code: &str, datetime: &str, open: &str, price: &str, high: &str, low: &str, volume: &str, turnover: &str) -> String {
+        let mut fields: Vec<&str> = vec!["0"; 39];
+        fields[1] = "测试";
+        fields[3] = price;
+        fields[5] = open;
+        fields[6] = volume;
+        fields[30] = datetime;
+        fields[33] = high;
+        fields[34] = low;
+        fields[37] = turnover;
+        format!("v_{}=\"{}\"", code, fields.join("~"))
+    }
+
+    #[test]
+    fn parses_today_bar_only_when_quote_date_is_today() {
+        let line = today_quote_line(
+            "sh600519", "20261230102803", "1531.88", "1544.99", "1545.00", "1529.00", "9079", "139834",
+        );
+        let bar = parse_today_bar_line(&line, "2026-12-30").unwrap();
+        assert_eq!(bar.date, "2026-12-30");
+        assert_eq!(bar.open, 1531.88);
+        assert_eq!(bar.close, 1544.99);
+        assert_eq!(bar.high, 1545.00);
+        assert_eq!(bar.low, 1529.00);
+        // 主板成交量是手，要转成股；成交额万元 → 元。
+        assert_eq!(bar.volume, 907_900);
+        assert_eq!(bar.turnover, 1_398_340_000.0);
+
+        // 周末/节假日拿到的旧报价日期不是今天，丢弃。
+        assert!(parse_today_bar_line(&line, "2026-12-31").is_none());
+    }
+
+    #[test]
+    fn today_bar_rejects_invalid_prices_and_keeps_kcb_volume() {
+        let bad = today_quote_line(
+            "sh600519", "20261230102803", "0.00", "0.00", "0.00", "0.00", "0", "0",
+        );
+        assert!(parse_today_bar_line(&bad, "2026-12-30").is_none());
+
+        let kcb = today_quote_line(
+            "sh688009", "20261230102803", "5.16", "5.20", "5.21", "5.12", "22501655", "11621",
+        );
+        let bar = parse_today_bar_line(&kcb, "2026-12-30").unwrap();
+        assert_eq!(bar.volume, 22_501_655);
     }
 }

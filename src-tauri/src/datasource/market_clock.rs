@@ -1,5 +1,15 @@
 use chrono::{Utc, FixedOffset, Datelike, NaiveTime, Weekday};
 
+/// 当前北京时间的日期 `YYYY-MM-DD`（与交易时段判断同一固定 UTC+8 口径，
+/// 不依赖用户本机时区）。用于与行情/K 线里的交易日字符串比较。
+pub fn beijing_today() -> String {
+    let cst_offset = FixedOffset::east_opt(8 * 3600).expect("UTC+8 is a valid offset");
+    Utc::now()
+        .with_timezone(&cst_offset)
+        .format("%Y-%m-%d")
+        .to_string()
+}
+
 /// A-share market trading session
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum MarketSession {

@@ -4,6 +4,7 @@ import type { KLineData as KCLineData, DataLoader } from 'klinecharts';
 import type { KLineData, PeriodType, SubIndicatorType, MainOverlayType } from '@/types';
 import { useSettingsStore } from '@/stores/settings';
 import { subPaneHeight } from '@/utils/paneSize';
+import { parseKlineTimestamp } from '@/utils/klineTime';
 import { minuteKSpan } from './minutePeriod';
 import { useChartCore } from './useChartCore';
 
@@ -68,9 +69,8 @@ export function useChart(options: {
 
   function mapKLineToChart(data: KLineData[]): KCLineData[] {
     return data.map((d) => {
-      const ts = new Date(d.date).getTime();
       return {
-        timestamp: isNaN(ts) ? 0 : ts,
+        timestamp: parseKlineTimestamp(d.date),
         open: d.open,
         high: d.high,
         low: d.low,
@@ -222,7 +222,10 @@ export function useChart(options: {
           allData.value = [...map.values()].sort((a, b) => a.timestamp - b.timestamp);
           klineData.value = allData.value;
           if (barSubscriber) {
-            for (const bar of newBars) {
+            // klinecharts 的单根更新只接受 >= 最后一根的 timestamp；先把这批
+            // 按时间升序排好，避免上游乱序时新柱被更晚的柱挡住。
+            const ordered = [...newBars].sort((a, b) => a.timestamp - b.timestamp);
+            for (const bar of ordered) {
               barSubscriber(bar);
             }
           } else if (chart.value) {

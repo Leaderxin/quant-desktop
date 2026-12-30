@@ -24,7 +24,7 @@ $env:TAURI_SIGNING_PRIVATE_KEY_PASSWORD = "your-password"
 测试约定：
 
 - **只 mock Tauri 边界**（`@tauri-apps/api/*` 的 `invoke`/`listen`/`emit`）。Pinia 与 store 用真的 —— 被钉的行为就是 store 自己的。需要 `document` 的 spec 在文件头加 `// @vitest-environment happy-dom`，不切全局环境。
-- **组件测不了的纯逻辑抽到 `src/utils/`**：`dragSort`、`paging`、`watchGroups`、`minuteBars`、`minuteAxis`、`theme`、`webLog` 都是这么来的。
+- **组件测不了的纯逻辑抽到 `src/utils/`**：`dragSort`、`paging`、`watchGroups`、`minuteBars`、`minuteAxis`、`theme`、`webLog`、`holding`、`columnWidths` 都是这么来的。
 
 重点 spec（其余 spec 覆盖解析兜底、格式、拖拽落点等，细节读 spec 本身）：
 
@@ -91,7 +91,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 - 建表与默认设置在首次打开时完成；`init_defaults()` 只在键不存在时写入，用户改动跨重启保留。
 - 迁移在每次 `Database::open()` 都跑，必须保持幂等。
 
-**自选是多分组（标签式）归属**：`watchlist` 是全局池（`UNIQUE(code, market)`），`ticker_enabled`/`ticker_order` 在池上（行情条是跨分组扁平列表）；`watch_group_members` 是 (group, stock) 多对多并带**组内** `sort_order`。1.5.x 的全局 `sort_order` 列留在表里但不再读写（删列要重建表）。
+**自选是多分组（标签式）归属**：`watchlist` 是全局池（`UNIQUE(code, market)`），`ticker_enabled`/`ticker_order` 在池上（行情条是跨分组扁平列表）；`cost_price`/`shares`（可空，持仓成本价与股数）也在池上，跨分组共用一份；`watch_group_members` 是 (group, stock) 多对多并带**组内** `sort_order`。1.5.x 的全局 `sort_order` 列留在表里但不再读写（删列要重建表）。老库升级时 `migrate_holding_columns` 一次性把 `holding`/`pnl` 追加到 `watchlist_columns`（标记 `holding_columns_migrated`，用户之后隐藏不会再加回）。
 
 | 场景 | 行为 |
 |------|------|
@@ -132,7 +132,7 @@ CSP 必须放行 `connect-src 'self' ipc: http://ipc.localhost`（Windows 走 `h
 
 **`commands/`** — IPC 处理函数，全部在 `lib.rs` 注册：
 
-- `quote.rs` — `get_quotes`/`get_indices` 读缓存；`get_depth`/`get_intraday`/`get_kline` 走活跃源，分时与 K 线在活跃源失败/数据不足时回退备用源。
+- `quote.rs` — `get_quotes`/`get_indices` 读缓存；`get_depth`/`get_intraday`/`get_kline` 走活跃源，分时与 K 线在活跃源失败/数据不足时回退备用源。日/周/月 K 最新一根缺今天时（新浪盘中不含当天柱、或回退新浪），用同一数据源的实时报价合成当天柱补进序列（`fetch_today_bar` 校验报价自带交易日等于北京今天；周/月 K 同周期就地合并，历史翻页 `end_date` 请求不补）；回退源记 info 日志。前端 K 线日期由 [klineTime.ts](src/utils/klineTime.ts) 按本机时区构造时间戳，不用 `new Date("YYYY-MM-DD")`（UTC 解析会让 UTC 以西时区显示前移一天）。
 - `watchlist.rs` — `get_watchlist` 一次返回 `WatchlistSnapshot { items, groups, default_group_id }`，`groups[].watch_ids` 带有序成员，切分组是纯本地过滤。池/归属/组内排序/分组/行情条范围各组命令见文件；组内排序一律按 `(group_id, watch_id)` 定位。写操作后发 `watchlist-changed`。
 - `settings.rs` — 键值读写、老板键、切数据源（**先落库再切**，否则重启会回退）、数据源与指数池列表、便携/商店标志。
 - `autostart.rs` — 非商店版走 registry Run key；Store 版走 StartupTask WinRT。
@@ -188,6 +188,7 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 - **本机时区**；**追加写 + 2MB 轮转**（启动与运行期都检查，改名 `.log.1`）；级别由 `QUANT_LOG` 覆盖（默认 info）；panic hook 落一条 error（release 是 GUI，stderr 不可见）。
 - 前端经 `log_event` 落同一份文件，前缀 `[web] [main|ticker]`；[bootstrapLog.ts](src/bootstrapLog.ts) 必须排在 App / TickerBar 的 import 之前（静态 import 先求值整张依赖图）。捕获 `console.error/warn`、`window.onerror`、`unhandledrejection`；同一句 5 秒内只转发一次，单条封顶 4000 字符。
 - 高频轮询失败一律 `logging::warn_throttled`（同 key 5 分钟一条，抑制的仍在 debug）；跨窗口事件走 `events::emit_or_warn`；自选写库失败 warn、破坏性操作 info、导入每次一行汇总。
+- 设置页「关于」里的「导出日志」走 `export_logs`（[commands/log.rs](src-tauri/src/commands/log.rs)）：前端 `save()` 选路径，后端把 `quant-desktop.log` 与 `.log.1` 打成一个 stored zip 并附 `export-info.txt`。zip 格式手写（CRC-32 + 本地头/中央目录/EOCD），**不要**加 `zip` 依赖 —— zip 9 默认 features 会要求 `aes ^0.9` 预发布版，当前 lockfile 解析不了；日志导出也不含数据库/自选数据。
 
 ### 默认设置
 
@@ -209,8 +210,9 @@ K 线：蜡烛按 `compareRule: 'previous_close'`（红涨绿跌灰平），wick
 | `ticker_chart_mode` | `off` | 迷你分时线开关：`off`/`on`，默认关；旧值 `price`/`limit`/`both` 按开处理 |
 | `ticker_chart_style` | `axis` | `axis` 带 x 轴线与刻度 / `plain` 纯曲线；高度固定 30px，切换不跳 |
 | `ticker_keep_in_screen` | `1` | 行情条是否限制在显示器工作区内；关闭后允许拖出屏幕边缘（半隐藏/完全移出），位置照常记住。缺键按开处理 |
-| `watchlist_columns` | 全部 8 列 | JSON 数组，顺序即列顺序，不含 `ticker_enabled` |
+| `watchlist_columns` | 全部 10 列 | JSON 数组，顺序即列顺序，不含 `ticker_enabled` |
 | `watchlist_default_sort` | `""` | JSON `{key, order}`，空 = 不自排 |
+| `watchlist_column_widths` | `""` | JSON `{列key: 相对宽度}`，列头拖拽写入（其他列按比例联动，列表始终占满宽度），空 = 默认相对宽度（`utils/prefs` 的 `DEFAULT_COLUMN_WIDTHS`） |
 | `color_scheme` | `cn` | `cn` 红涨绿跌 / `us` 反过来 |
 | `boss_key` | `""` | 空 = 不注册任何全局热键 |
 

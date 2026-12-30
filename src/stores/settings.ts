@@ -8,6 +8,7 @@ import {
   parseBool,
   parseColumns,
   parseCount,
+  parseColumnWidths,
   parseDefaultSort,
   parseJsonArray,
   parseThemeMode,
@@ -17,6 +18,7 @@ import {
   clampTickerItems,
   clampTickerRotate,
   type ColumnKey,
+  type ColumnWidths,
   type DefaultSort,
   type ThemeMode,
   type TickerChartStyle,
@@ -132,6 +134,10 @@ export const useSettingsStore = defineStore('settings', () => {
 
   const watchlistDefaultSort = computed<DefaultSort | null>(() =>
     parseDefaultSort(settings.value['watchlist_default_sort']));
+
+  /** 用户拖拽调整后的列宽覆盖（缺键 = 默认宽度，见 utils/prefs）。 */
+  const watchlistColumnWidths = computed<ColumnWidths>(() =>
+    parseColumnWidths(settings.value['watchlist_column_widths']));
 
   const colorScheme = computed<'cn' | 'us'>(() =>
     settings.value['color_scheme'] === 'us' ? 'us' : 'cn');
@@ -252,6 +258,10 @@ export const useSettingsStore = defineStore('settings', () => {
 
   async function setWatchlistDefaultSort(sort: DefaultSort | null) {
     await setSetting('watchlist_default_sort', sort ? JSON.stringify(sort) : '');
+  }
+
+  async function setWatchlistColumnWidths(widths: ColumnWidths) {
+    await setSetting('watchlist_column_widths', JSON.stringify(widths));
   }
 
   async function setColorScheme(scheme: 'cn' | 'us') {
@@ -393,6 +403,7 @@ export const useSettingsStore = defineStore('settings', () => {
     indexCodes, marketOverviewVisible, sectorTopN, tickerVisible, tickerTransparent,
     tickerClickWakes,
     tickerItemsPerPage, tickerChartEnabled, tickerChartStyle, watchlistColumns, watchlistDefaultSort,
+    watchlistColumnWidths,
     tickerKeepInScreen, tickerRotateSeconds,
     colorScheme, bossKey,
     // 动作
@@ -403,6 +414,6 @@ export const useSettingsStore = defineStore('settings', () => {
     setTickerRotateSeconds,
     setTickerChartStyle, setTickerKeepInScreen,
     setWatchlistColumns,
-    setWatchlistDefaultSort, setColorScheme, setBossKey,
+    setWatchlistDefaultSort, setWatchlistColumnWidths, setColorScheme, setBossKey,
   };
 });

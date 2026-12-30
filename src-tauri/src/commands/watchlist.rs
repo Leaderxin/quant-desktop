@@ -94,9 +94,31 @@ pub fn set_watch_groups(
     db.set_watch_groups(watch_id, &group_ids)
         .map_err(|e| db_error("set_watch_groups", e))?;
     emit_or_warn(&app_handle, "watchlist-changed", ());
-    log::debug!(
+    log::info!(
         "[watchlist] set groups for watch {}: {:?}",
         watch_id, group_ids
+    );
+    Ok(())
+}
+
+/// 设置或清除一只自选的持仓（成本价 + 股数）。两者都为 None 表示清除持仓。
+/// 持仓挂在全局股票池的行上，同一只股票在各分组里共用一份。
+#[tauri::command]
+pub fn set_watch_holding(
+    app_handle: tauri::AppHandle,
+    db: State<'_, Arc<Database>>,
+    watch_id: i64,
+    cost_price: Option<f64>,
+    shares: Option<i64>,
+) -> Result<(), String> {
+    db.set_watch_holding(watch_id, cost_price, shares)
+        .map_err(|e| db_error("set_watch_holding", e))?;
+    emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::info!(
+        "[watchlist] set holding for watch {}: cost={:?} shares={:?}",
+        watch_id,
+        cost_price,
+        shares
     );
     Ok(())
 }
@@ -115,6 +137,7 @@ pub fn move_group_member_top(
     db.move_group_member_top(group_id, watch_id)
         .map_err(|e| db_error("move_group_member_top", e))?;
     emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::debug!("[watchlist] move watch {} in group {} -> top", watch_id, group_id);
     Ok(())
 }
 
@@ -128,6 +151,7 @@ pub fn move_group_member_up(
     db.move_group_member_up(group_id, watch_id)
         .map_err(|e| db_error("move_group_member_up", e))?;
     emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::debug!("[watchlist] move watch {} in group {} -> up", watch_id, group_id);
     Ok(())
 }
 
@@ -141,6 +165,7 @@ pub fn move_group_member_down(
     db.move_group_member_down(group_id, watch_id)
         .map_err(|e| db_error("move_group_member_down", e))?;
     emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::debug!("[watchlist] move watch {} in group {} -> down", watch_id, group_id);
     Ok(())
 }
 
@@ -154,6 +179,7 @@ pub fn reorder_group_members(
     db.reorder_group_members(group_id, &watch_ids)
         .map_err(|e| db_error("reorder_group_members", e))?;
     emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::debug!("[watchlist] reordered {} member(s) in group {}", watch_ids.len(), group_id);
     Ok(())
 }
 
@@ -216,6 +242,7 @@ pub fn reorder_watch_groups(
     db.reorder_watch_groups(&ids)
         .map_err(|e| db_error("reorder_watch_groups", e))?;
     emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::debug!("[watchlist] reordered {} group(s)", ids.len());
     Ok(())
 }
 
@@ -233,6 +260,7 @@ pub fn set_watch_ticker_enabled(
     // 复用已有的 watchlist-changed 事件：行情条窗口正是靠它刷新列表，
     // 因此开关一拨即在行情条生效，无需新增事件。
     emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::debug!("[watchlist] ticker enabled={} for watch {}", enabled, id);
     Ok(())
 }
 
@@ -264,6 +292,7 @@ pub fn reorder_ticker(
     db.reorder_ticker(&ids)
         .map_err(|e| db_error("reorder_ticker", e))?;
     emit_or_warn(&app_handle, "watchlist-changed", ());
+    log::debug!("[watchlist] reordered {} ticker item(s)", ids.len());
     Ok(())
 }
 

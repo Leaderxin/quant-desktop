@@ -22,6 +22,21 @@
   outline: 2px solid var(--color-accent);
   outline-offset: 2px;
 }
+.btn:disabled {
+  opacity: 0.5;
+  cursor: default;
+  pointer-events: none;
+}
+
+/* 主按钮：持仓设置弹框的「保存」。与自选表头的「添加自选」同一套主色。 */
+.btn-primary {
+  border: 1px solid transparent;
+  background: var(--color-accent);
+  color: #fff;
+}
+.btn-primary:hover {
+  filter: brightness(1.12);
+}
 
 /* 描边按钮：透明底 + 1px 边框。hover 才填一层底色，静止时不抢主按钮的焦点。 */
 .btn-ghost {
@@ -43,5 +58,19 @@
   background: var(--color-danger-solid-hover);
 }
 .btn-danger:focus-visible {
+  outline-color: var(--color-error);
+}
+
+/* 破坏性但无需确认的轻量操作（如「清除持仓」）：文字色用危险色，静止时无底色，
+   与右侧的取消/保存拉开层级。 */
+.btn-ghost-danger {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--color-error);
+}
+.btn-ghost-danger:hover {
+  background: var(--color-error-bg);
+}
+.btn-ghost-danger:focus-visible {
   outline-color: var(--color-error);
 }

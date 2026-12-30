@@ -159,6 +159,21 @@ export const useWatchlistStore = defineStore('watchlist', () => {
     );
   }
 
+  /**
+   * 设置/清除持仓（成本价 + 股数；两者都为 null 即清除）。
+   *
+   * 不走 `mutate`：失败时不应把整张自选表替换成错误态 —— 出错发生在持仓弹框里，
+   * 由弹框就地提示，表格保持原样。失败时抛出，调用方负责提示。
+   */
+  async function setHolding(
+    watchId: number,
+    costPrice: number | null,
+    shares: number | null,
+  ): Promise<void> {
+    await invoke('set_watch_holding', { watchId, costPrice, shares });
+    await fetchWatchlist();
+  }
+
   // ── 分组 CRUD ──
 
   /** 新建分组并切过去。返回新分组 id；失败返回 null。 */
@@ -252,6 +267,7 @@ export const useWatchlistStore = defineStore('watchlist', () => {
     groupsOf, groupName,
     fetchWatchlist,
     addStock, removeStock, removeFromActiveGroup, setWatchGroups,
+    setHolding,
     moveTop, moveUp, moveDown, reorderGroupMembers,
     addGroup, renameGroup, deleteGroup, reorderGroups,
     setTickerEnabled, setTickerEnabledBulk, reorderTicker,

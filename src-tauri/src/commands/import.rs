@@ -379,6 +379,8 @@ mod tests {
             added_at: String::new(),
             ticker_enabled: true,
             ticker_order: 0,
+            cost_price: None,
+            shares: None,
         }
     }
 

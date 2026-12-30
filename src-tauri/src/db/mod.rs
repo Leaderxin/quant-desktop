@@ -44,6 +44,9 @@ pub mod keys {
     pub const TICKER_KEEP_IN_SCREEN: &str = "ticker_keep_in_screen";
     pub const WATCHLIST_COLUMNS: &str = "watchlist_columns";
     pub const WATCHLIST_DEFAULT_SORT: &str = "watchlist_default_sort";
+    /// 自选表列宽的用户覆盖（JSON `{列key: 像素}`，空串 = 全部用默认宽度）。
+    /// 由列头拖拽写入，解析与夹取在前端 `utils/prefs::parseColumnWidths`。
+    pub const WATCHLIST_COLUMN_WIDTHS: &str = "watchlist_column_widths";
     pub const COLOR_SCHEME: &str = "color_scheme";
     /// 老板键(全局快捷键,按下即隐藏主窗口)。空串表示不设 —— 见 `crate::hotkey`。
     pub const BOSS_KEY: &str = "boss_key";
@@ -70,6 +73,11 @@ pub mod keys {
     /// 一次性迁移的完成标记。内部键,不对用户暴露,因而不在 `DEFAULT_SETTINGS` 里:
     /// 它必须"不存在"才能触发迁移,给它写默认值会让迁移永不执行。
     pub const GROUPS_MIGRATED: &str = "groups_migrated";
+
+    /// 一次性迁移标记：给老库的 `watchlist_columns` 末尾追加「持仓」「浮动盈亏」两列。
+    /// 同样不在 `DEFAULT_SETTINGS` 里 —— 迁移后用户可能主动隐藏这两列，
+    /// 不能每次启动又被补回去。
+    pub const HOLDING_COLUMNS_MIGRATED: &str = "holding_columns_migrated";
 }
 
 /// 指数区默认勾选的指数(JSON 数组,顺序即顶栏展示顺序)。
@@ -81,7 +89,7 @@ const DEFAULT_INDEX_CODES_JSON: &str =
 /// 自选表默认展示的列(JSON 数组,顺序即列顺序)。
 /// 不含 `ticker_enabled` —— 行情条播报开关已收归设置页,不再是表格列。
 const DEFAULT_WATCHLIST_COLUMNS_JSON: &str =
-    r#"["code","name","price","change_pct","change","volume","turnover","turnover_rate"]"#;
+    r#"["code","name","price","change_pct","change","volume","turnover","turnover_rate","holding","pnl"]"#;
 
 pub struct Database {
     conn: Mutex<Connection>,
@@ -99,7 +107,9 @@ impl Database {
         db.migrate()?;
         db.migrate_watchlist_codes()?;
         db.migrate_ticker_enabled()?;
+        db.migrate_holdings()?;
         db.migrate_watch_groups()?;
+        db.migrate_holding_columns()?;
         db.init_defaults()?;
         Ok(db)
     }
@@ -156,6 +166,8 @@ impl Database {
                 added_at    TEXT NOT NULL,
                 ticker_enabled INTEGER NOT NULL DEFAULT 1,
                 ticker_order INTEGER NOT NULL DEFAULT 0,
+                cost_price  REAL,
+                shares      INTEGER,
                 UNIQUE(code, market)
             );
             CREATE TABLE IF NOT EXISTS watch_groups (
@@ -348,6 +360,52 @@ impl Database {
         Ok(())
     }
 
+    /// 幂等迁移：为历史库补上持仓两列 `cost_price` / `shares`。
+    ///
+    /// 两列都可空：老行读出为 NULL = 未设置持仓（界面显示 `--`）。可空列在
+    /// `ADD COLUMN` 时不带默认值也不需要回填，纯元数据操作。
+    fn migrate_holdings(&self) -> SqliteResult<()> {
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        if !Self::column_exists(&conn, "watchlist", "cost_price")? {
+            conn.execute("ALTER TABLE watchlist ADD COLUMN cost_price REAL", [])?;
+            log::info!("Migration: added watchlist.cost_price");
+        }
+        if !Self::column_exists(&conn, "watchlist", "shares")? {
+            conn.execute("ALTER TABLE watchlist ADD COLUMN shares INTEGER", [])?;
+            log::info!("Migration: added watchlist.shares");
+        }
+        Ok(())
+    }
+
+    /// 一次性迁移：老库存的 `watchlist_columns` 里没有「持仓」「浮动盈亏」，
+    /// 追加到末尾让升级后的用户直接能看到新列。执行过就写标记 ——
+    /// 之后用户可能主动在设置页隐藏这两列，不能每次启动又被补回去。
+    /// 首次启动（还没有该设置）交给 `init_defaults` 写入含两列的默认值。
+    fn migrate_holding_columns(&self) -> SqliteResult<()> {
+        if self.get_setting(keys::HOLDING_COLUMNS_MIGRATED)?.is_some() {
+            return Ok(());
+        }
+        if let Some(raw) = self.get_setting(keys::WATCHLIST_COLUMNS)? {
+            if let Ok(mut cols) = serde_json::from_str::<Vec<String>>(&raw) {
+                let mut changed = false;
+                for key in ["holding", "pnl"] {
+                    if !cols.iter().any(|c| c == key) {
+                        cols.push(key.to_string());
+                        changed = true;
+                    }
+                }
+                if changed {
+                    if let Ok(serialized) = serde_json::to_string(&cols) {
+                        self.set_setting(keys::WATCHLIST_COLUMNS, &serialized)?;
+                        log::info!("Migration: appended holding columns to watchlist_columns");
+                    }
+                }
+            }
+        }
+        self.set_setting(keys::HOLDING_COLUMNS_MIGRATED, "1")?;
+        Ok(())
+    }
+
     /// 首启写入的默认设置。
     ///
     /// key 一律取自 `keys` —— 字符串字面量拼错时 `get_setting` 返回 `None`，
@@ -390,6 +448,7 @@ impl Database {
         // 自选列表
         (keys::WATCHLIST_COLUMNS, DEFAULT_WATCHLIST_COLUMNS_JSON),
         (keys::WATCHLIST_DEFAULT_SORT, ""),
+        (keys::WATCHLIST_COLUMN_WIDTHS, ""),
         (keys::COLOR_SCHEME, "cn"),
         // 通用。默认不占用任何全局热键:注册一个用户没要的组合键会去抢别的软件
         // 已经在用的键,而失败的提示用户根本看不到(设置页没开)。空串 = 不注册。
@@ -412,7 +471,8 @@ impl Database {
     pub fn get_watchlist(&self) -> SqliteResult<Vec<WatchItem>> {
         let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
         let mut stmt = conn.prepare(
-            "SELECT id, code, market, name, added_at, ticker_enabled, ticker_order
+            "SELECT id, code, market, name, added_at, ticker_enabled, ticker_order,
+                    cost_price, shares
              FROM watchlist ORDER BY id ASC",
         )?;
         let rows = stmt.query_map([], |row| {
@@ -424,9 +484,55 @@ impl Database {
                 added_at: row.get(4)?,
                 ticker_enabled: row.get(5)?,
                 ticker_order: row.get(6)?,
+                cost_price: row.get(7)?,
+                shares: row.get(8)?,
             })
         })?;
         rows.collect()
+    }
+
+    /// 设置或清除一只自选的持仓（成本价 + 股数）。
+    ///
+    /// 持仓挂在全局股票池的行上 —— 一只股票在多个分组里是同一份持仓。
+    /// 两个值要么同时给出（都 > 0），要么同时为 None（清除）；只给一半会被拒绝，
+    /// 避免算出「有成本没股数」这种半截状态。
+    pub fn set_watch_holding(
+        &self,
+        watch_id: i64,
+        cost_price: Option<f64>,
+        shares: Option<i64>,
+    ) -> SqliteResult<()> {
+        match (cost_price, shares) {
+            (None, None) => {}
+            (Some(c), Some(s)) => {
+                if !c.is_finite() || c <= 0.0 {
+                    return Err(rusqlite::Error::InvalidParameterName(
+                        "成本价必须大于 0".into(),
+                    ));
+                }
+                if s <= 0 {
+                    return Err(rusqlite::Error::InvalidParameterName(
+                        "股数必须大于 0".into(),
+                    ));
+                }
+            }
+            _ => {
+                return Err(rusqlite::Error::InvalidParameterName(
+                    "成本价与股数需同时设置".into(),
+                ))
+            }
+        }
+        let conn = self.conn.lock().unwrap_or_else(|e| e.into_inner());
+        let changed = conn.execute(
+            "UPDATE watchlist SET cost_price = ?1, shares = ?2 WHERE id = ?3",
+            params![cost_price, shares, watch_id],
+        )?;
+        if changed == 0 {
+            return Err(rusqlite::Error::InvalidParameterName(
+                "自选不存在".into(),
+            ));
+        }
+        Ok(())
     }
 
     /// 一次 IPC 返回自选表需要的全部状态:股票池 + 分组(含组内有序成员 id) + 默认分组。
@@ -1045,6 +1151,10 @@ pub struct WatchItem {
     pub ticker_enabled: bool,
     /// 行情条轮播位次。与分组无关 —— 播报范围是跨分组的扁平列表。
     pub ticker_order: i32,
+    /// 持仓成本价（元）；None = 未设置持仓。
+    pub cost_price: Option<f64>,
+    /// 持仓股数；None = 未设置持仓。
+    pub shares: Option<i64>,
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1922,6 +2032,7 @@ mod tests {
                 "ticker_keep_in_screen",
                 "watchlist_columns",
                 "watchlist_default_sort",
+                "watchlist_column_widths",
                 "color_scheme",
                 "boss_key",
             ]
@@ -1948,6 +2059,13 @@ mod tests {
                 .any(|(k, _)| *k == keys::GROUPS_MIGRATED),
             "把 {} 写进默认值会让分组迁移永不执行",
             keys::GROUPS_MIGRATED
+        );
+        assert!(
+            !Database::DEFAULT_SETTINGS
+                .iter()
+                .any(|(k, _)| *k == keys::HOLDING_COLUMNS_MIGRATED),
+            "把 {} 写进默认值会让列迁移永不执行",
+            keys::HOLDING_COLUMNS_MIGRATED
         );
     }
 
@@ -2039,5 +2157,132 @@ mod tests {
         );
         assert!(parsed.contains(&"code".to_string()));
         assert!(parsed.contains(&"name".to_string()));
+        assert!(parsed.contains(&"holding".to_string()));
+        assert!(parsed.contains(&"pnl".to_string()));
+    }
+
+    // ── 持仓 ──
+
+    fn add_watch_for_holding(db: &Database, code: &str) -> i64 {
+        let gid = db.get_watchlist_snapshot().unwrap().default_group_id;
+        db.add_watch(code, "CN", "测试股", &[gid]).unwrap();
+        watch_id_of(db, code)
+    }
+
+    #[test]
+    fn fresh_db_add_watch_has_no_holding() {
+        let dir = temp_app_dir("holding-fresh");
+        let db = Database::open(dir).unwrap();
+        add_watch_for_holding(&db, "sh600519");
+        let items = db.get_watchlist().unwrap();
+        assert_eq!(items[0].cost_price, None);
+        assert_eq!(items[0].shares, None);
+    }
+
+    #[test]
+    fn set_and_clear_holding_roundtrip() {
+        let dir = temp_app_dir("holding-set");
+        let db = Database::open(dir).unwrap();
+        let id = add_watch_for_holding(&db, "sh600519");
+
+        db.set_watch_holding(id, Some(1520.5), Some(100)).unwrap();
+        let items = db.get_watchlist().unwrap();
+        assert_eq!(items[0].cost_price, Some(1520.5));
+        assert_eq!(items[0].shares, Some(100));
+
+        // 快照里的池子条目也带持仓（前端一次拉全）
+        let snap = db.get_watchlist_snapshot().unwrap();
+        assert_eq!(snap.items[0].cost_price, Some(1520.5));
+        assert_eq!(snap.items[0].shares, Some(100));
+
+        db.set_watch_holding(id, None, None).unwrap();
+        let items = db.get_watchlist().unwrap();
+        assert_eq!(items[0].cost_price, None);
+        assert_eq!(items[0].shares, None);
+    }
+
+    #[test]
+    fn set_watch_holding_rejects_invalid_input() {
+        let dir = temp_app_dir("holding-invalid");
+        let db = Database::open(dir).unwrap();
+        let id = add_watch_for_holding(&db, "sh600519");
+
+        assert!(db.set_watch_holding(id, Some(0.0), Some(100)).is_err());
+        assert!(db.set_watch_holding(id, Some(-1.0), Some(100)).is_err());
+        assert!(db.set_watch_holding(id, Some(f64::NAN), Some(100)).is_err());
+        assert!(db.set_watch_holding(id, Some(10.0), Some(0)).is_err());
+        assert!(db.set_watch_holding(id, Some(10.0), Some(-100)).is_err());
+        // 只给一半：拒绝，避免「有成本没股数」的半截状态
+        assert!(db.set_watch_holding(id, Some(10.0), None).is_err());
+        assert!(db.set_watch_holding(id, None, Some(100)).is_err());
+        // 不存在的自选
+        assert!(db.set_watch_holding(99999, Some(10.0), Some(100)).is_err());
+
+        // 失败的操作没有污染原有数据
+        let items = db.get_watchlist().unwrap();
+        assert_eq!(items[0].cost_price, None);
+        assert_eq!(items[0].shares, None);
+    }
+
+    /// 老库（1.5.x schema，无持仓列）升级后，列被补上且旧行读出来是「未设置持仓」。
+    #[test]
+    fn legacy_db_gets_holding_columns() {
+        let dir = temp_app_dir("holding-legacy");
+        seed_legacy_db(&dir);
+        let db = Database::open(dir).unwrap();
+        let items = db.get_watchlist().unwrap();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(|i| i.cost_price.is_none() && i.shares.is_none()));
+
+        let id = items[0].id;
+        db.set_watch_holding(id, Some(10.5), Some(200)).unwrap();
+        let again = db.get_watchlist().unwrap();
+        assert_eq!(again[0].cost_price, Some(10.5));
+        assert_eq!(again[0].shares, Some(200));
+    }
+
+    /// 老库的 watchlist_columns 会被追加「持仓」「浮动盈亏」；迁移只跑一次，
+    /// 用户之后主动隐藏它们，再次启动不会被加回来。
+    #[test]
+    fn migrate_holding_columns_appends_once() {
+        let dir = temp_app_dir("holding-cols");
+        // 先造一份老库：有 settings 表、watchlist_columns 只有旧的 8 列
+        {
+            let conn = Connection::open(dir.join("quant-desktop.db")).unwrap();
+            conn.execute_batch(
+                "CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+                 INSERT INTO settings (key, value) VALUES
+                   ('watchlist_columns', '[\"code\",\"name\",\"price\"]');",
+            )
+            .unwrap();
+        }
+        {
+            let db = Database::open(dir.clone()).unwrap();
+            let v = db.get_setting(keys::WATCHLIST_COLUMNS).unwrap().unwrap();
+            let cols: Vec<String> = serde_json::from_str(&v).unwrap();
+            assert_eq!(cols, vec!["code", "name", "price", "holding", "pnl"]);
+        }
+        // 用户主动隐藏两列
+        {
+            let db = Database::open(dir.clone()).unwrap();
+            db.set_setting(keys::WATCHLIST_COLUMNS, "[\"code\",\"name\",\"price\"]")
+                .unwrap();
+        }
+        // 重新打开：标记已存在，不应再次追加
+        let db = Database::open(dir).unwrap();
+        let v = db.get_setting(keys::WATCHLIST_COLUMNS).unwrap().unwrap();
+        let cols: Vec<String> = serde_json::from_str(&v).unwrap();
+        assert_eq!(cols, vec!["code", "name", "price"]);
+    }
+
+    /// 全新安装直接得到含持仓两列的默认列。
+    #[test]
+    fn fresh_db_default_columns_include_holding() {
+        let dir = temp_app_dir("holding-cols-fresh");
+        let db = Database::open(dir).unwrap();
+        let v = db.get_setting(keys::WATCHLIST_COLUMNS).unwrap().unwrap();
+        let cols: Vec<String> = serde_json::from_str(&v).unwrap();
+        assert!(cols.contains(&"holding".to_string()));
+        assert!(cols.contains(&"pnl".to_string()));
     }
 }

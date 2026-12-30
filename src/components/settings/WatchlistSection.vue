@@ -90,7 +90,7 @@ const orderOptions = [
 
 <template>
   <section class="panel">
-    <p class="panel-hint">自选表显示哪些列、打开时的默认排序与涨跌配色。分组的管理在自选表上方的分组标签栏。</p>
+    <p class="panel-hint">自选表显示哪些列、打开时的默认排序与涨跌配色。持仓与浮动盈亏的数据在自选表右键「持仓设置」里录入。分组的管理在自选表上方的分组标签栏。</p>
 
     <div class="card">
       <div class="card-head">
@@ -119,7 +119,7 @@ const orderOptions = [
         </DragSortList>
       </div>
       <p class="card-foot">
-        列表顺序就是列的显示顺序。代码和名称两列不能隐藏，但可以拖动换位。
+        列表顺序就是列的显示顺序。在自选表拖动列头分隔线可调整列宽。代码和名称两列不能隐藏，但可以拖动换位。
       </p>
 
       <!-- 未显示的列以芯片列出：它们是「可加回来」的候选，混在排序列表里

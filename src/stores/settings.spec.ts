@@ -274,6 +274,13 @@ describe('派生配置的解析与兜底', () => {
     expect(store.watchlistColumns).toEqual(['code', 'name', 'price']);
   });
 
+  it('watchlist_column_widths 坏值退回空表，合法值按列读取', async () => {
+    expect((await load({})).watchlistColumnWidths).toEqual({});
+    expect((await load({ watchlist_column_widths: '{' })).watchlistColumnWidths).toEqual({});
+    const ok = await load({ watchlist_column_widths: '{"name":240,"bogus":300}' });
+    expect(ok.watchlistColumnWidths).toEqual({ name: 240 });
+  });
+
   it('watchlist_default_sort 非法时是 null（不排序）', async () => {
     expect((await load({})).watchlistDefaultSort).toBeNull();
     expect((await load({ watchlist_default_sort: '{' })).watchlistDefaultSort).toBeNull();
@@ -312,6 +319,22 @@ describe('写入与跨窗口同步', () => {
     expect(invokeMock).toHaveBeenCalledWith('set_setting', {
       key: 'sector_top_n',
       value: '50',
+    });
+  });
+
+  it('setWatchlistColumnWidths 写库、更新派生值并广播 settings-changed', async () => {
+    const store = await load({});
+    invokeMock.mockResolvedValueOnce(undefined); // set_setting
+
+    await store.setWatchlistColumnWidths({ name: 240, code: 90 });
+    expect(invokeMock).toHaveBeenCalledWith('set_setting', {
+      key: 'watchlist_column_widths',
+      value: '{"name":240,"code":90}',
+    });
+    expect(store.watchlistColumnWidths).toEqual({ name: 240, code: 90 });
+    expect(emitMock).toHaveBeenCalledWith('settings-changed', {
+      key: 'watchlist_column_widths',
+      value: '{"name":240,"code":90}',
     });
   });
 

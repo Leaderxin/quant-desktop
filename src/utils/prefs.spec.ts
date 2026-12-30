@@ -6,17 +6,23 @@
 import { describe, it, expect } from 'vitest';
 import {
   ALL_COLUMNS,
+  COLUMN_WIDTH_TOTAL,
+  COLUMN_WEIGHT_MAX,
+  COLUMN_WEIGHT_MIN,
+  DEFAULT_COLUMN_WIDTHS,
   REQUIRED_COLUMNS,
   SECTOR_TOP_N_PRESETS,
   TICKER_ITEMS_MAX,
   TICKER_ITEMS_PRESET_MAX,
   clampTickerItems,
   clampTopN,
+  columnWidth,
   nearestTopNPreset,
   parseAccelerator,
   parseBool,
   parseColumns,
   parseCount,
+  parseColumnWidths,
   parseDefaultSort,
   parseJsonArray,
   parseThemeMode,
@@ -132,6 +138,53 @@ describe('nearestTopNPreset', () => {
 describe('自定义档的存在前提', () => {
   it('行情条：预设上限严格小于夹取上限', () => {
     expect(TICKER_ITEMS_PRESET_MAX).toBeLessThan(TICKER_ITEMS_MAX);
+  });
+});
+
+describe('parseColumnWidths / columnWidth', () => {
+  it('缺键、非法 JSON、非对象都退回空表（全部用默认宽度）', () => {
+    expect(parseColumnWidths(undefined)).toEqual({});
+    expect(parseColumnWidths('')).toEqual({});
+    expect(parseColumnWidths('{')).toEqual({});
+    expect(parseColumnWidths('null')).toEqual({});
+    expect(parseColumnWidths('[]')).toEqual({});
+    expect(parseColumnWidths('"wide"')).toEqual({});
+    expect(parseColumnWidths('120')).toEqual({});
+  });
+
+  it('只保留已知列，忽略未知列与非数值', () => {
+    const parsed = parseColumnWidths(
+      '{"name":220,"price":"100","bogus":300,"volume":null,"change":true}',
+    );
+    expect(parsed).toEqual({ name: 220 });
+  });
+
+  it('权重夹到合法区间并取整 —— 手工改坏的库值不该把列撑到离谱', () => {
+    const parsed = parseColumnWidths(
+      `{"name":999999,"code":0,"price":-5,"volume":90.6,"change":${COLUMN_WEIGHT_MAX + 1}}`,
+    );
+    expect(parsed).toEqual({
+      name: COLUMN_WEIGHT_MAX,
+      code: COLUMN_WEIGHT_MIN,
+      price: COLUMN_WEIGHT_MIN,
+      volume: 91,
+      change: COLUMN_WEIGHT_MAX,
+    });
+  });
+
+  it('没有覆盖时用默认权重，有覆盖时用覆盖值', () => {
+    expect(columnWidth('name', {})).toBe(DEFAULT_COLUMN_WIDTHS.name);
+    expect(columnWidth('name', { name: 260 })).toBe(260);
+    expect(columnWidth('code', { name: 260 })).toBe(DEFAULT_COLUMN_WIDTHS.code);
+  });
+
+  it('默认宽度表覆盖全部列（新增列必须同时给默认宽度），总权重等于各列之和', () => {
+    expect(Object.keys(DEFAULT_COLUMN_WIDTHS).sort()).toEqual(
+      ALL_COLUMNS.map((c) => c.key).sort(),
+    );
+    expect(COLUMN_WIDTH_TOTAL).toBe(
+      Object.values(DEFAULT_COLUMN_WIDTHS).reduce((a, b) => a + b, 0),
+    );
   });
 });
 

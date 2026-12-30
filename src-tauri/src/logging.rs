@@ -128,8 +128,18 @@ impl std::io::Write for RotatingFile {
             }
         }
         if self.at_line_start && self.written + buf.len() as u64 > self.max_bytes {
-            // 轮转失败也继续写：日志有点乱，好过整段丢失。
-            let _ = self.rotate();
+            // 轮转失败也继续写：日志有点乱，好过整段丢失。logger 内部不能调
+            // log!（递归），把失败原因直接写进新文件并留 stderr。
+            if let Err(e) = self.rotate() {
+                eprintln!("QuantDesktop: log rotation failed: {e}");
+                let note = format!("QuantDesktop: log rotation failed: {e}\n");
+                if let Some(file) = self.file.as_mut() {
+                    if let Ok(n) = file.write(note.as_bytes()) {
+                        self.written += n as u64;
+                        self.at_line_start = true;
+                    }
+                }
+            }
         }
         let file = self.file.as_mut().ok_or_else(|| {
             std::io::Error::new(std::io::ErrorKind::BrokenPipe, "log file unavailable")
@@ -379,6 +389,24 @@ mod tests {
             "12345678abcd\n"
         );
         assert_eq!(std::fs::read_to_string(&path).unwrap(), "next\n");
+
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn records_rotation_failure_and_still_writes_log() {
+        let dir = temp_dir("rotate-fail");
+        let path = dir.join("quant-desktop.log");
+        // 让 .1 路径被目录占住：rename 到它必然失败（Windows 删目录/改名都会失败）。
+        std::fs::create_dir_all(dir.join("quant-desktop.log.1")).unwrap();
+        let mut writer = RotatingFile::open(path.clone(), 4).unwrap();
+        writer.write_all(b"hello world\n").unwrap();
+        writer.flush().unwrap();
+        drop(writer);
+
+        let content = std::fs::read_to_string(&path).unwrap();
+        assert!(content.contains("log rotation failed"), "got: {content}");
+        assert!(content.contains("hello world"), "actual log must still be written");
 
         std::fs::remove_dir_all(&dir).ok();
     }

@@ -24,6 +24,39 @@ fn sina_scale(period: &str) -> Result<u32, AppError> {
     }
 }
 
+/// 从新浪实时行情行合成今天尚未收盘的日 K 柱。
+/// 新浪的 fields[30] 就是交易日 `YYYY-MM-DD`；日期不等于 `today`
+/// （周末/节假日拿到上一交易日的旧报价）或 OHLC 无效时返回 None。
+fn parse_today_bar_line(line: &str, today: &str) -> Option<KLineData> {
+    let eq_pos = line.find('=')?;
+    line[..eq_pos].strip_prefix("var hq_str_")?;
+    let quote_start = line[eq_pos + 1..].find('"')? + eq_pos + 2;
+    let quote_end = line[quote_start..].find('"')?;
+    let data = &line[quote_start..quote_start + quote_end];
+    let fields: Vec<&str> = data.split(',').collect();
+    if fields.len() <= 30 || fields[30].trim() != today {
+        return None;
+    }
+    let open: f64 = fields[1].parse().ok()?;
+    let close: f64 = fields[3].parse().ok()?;
+    let high: f64 = fields[4].parse().ok()?;
+    let low: f64 = fields[5].parse().ok()?;
+    if open <= 0.0 || close <= 0.0 || high <= 0.0 || low <= 0.0 {
+        return None;
+    }
+    let volume: u64 = fields[8].parse().unwrap_or(0);
+    let turnover: f64 = fields[9].parse().unwrap_or(0.0);
+    Some(KLineData {
+        date: today.to_string(),
+        open,
+        high,
+        low,
+        close,
+        volume,
+        turnover,
+    })
+}
+
 pub struct SinaAdapter;
 
 impl SinaAdapter {
@@ -496,6 +529,30 @@ impl DataSource for SinaAdapter {
         self.fetch_raw_kline(&symbol, scale).await
     }
 
+    async fn fetch_today_bar(&self, code: &str, market: &str) -> Option<KLineData> {
+        let symbol = if code.starts_with("s_") {
+            code[2..].to_string()
+        } else {
+            Self::code_to_sina(code, market)
+        };
+        let url = format!("{}{}", SINA_URL, symbol);
+        let resp = headers::with_browser_headers(
+            super::shared_client().get(&url),
+            "https://finance.sina.com.cn",
+        )
+        .send()
+        .await
+        .ok()?;
+        if !resp.status().is_success() {
+            return None;
+        }
+        let body_bytes = resp.bytes().await.ok()?;
+        let (body, _, _) = GBK.decode(&body_bytes);
+        let today = crate::datasource::market_clock::beijing_today();
+        body.lines()
+            .find_map(|line| parse_today_bar_line(line, &today))
+    }
+
     async fn fetch_depth(
         &self,
         code: &str,
@@ -606,5 +663,23 @@ mod tests {
     #[test]
     fn sina_scale_rejects_unsupported_periods() {
         assert!(sina_scale("1min").is_err());
+    }
+    #[test]
+    fn parses_today_bar_only_when_sina_quote_date_is_today() {
+        let line = "var hq_str_sh600519=\"贵州茅台,1531.880,1532.000,1545.000,1546.000,1529.000,1544.960,1545.000,908591,1399422910.000,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,2026-12-30,10:28:06,00,\";";
+        let bar = parse_today_bar_line(line, "2026-12-30").unwrap();
+        assert_eq!(bar.date, "2026-12-30");
+        assert_eq!(bar.open, 1531.880);
+        assert_eq!(bar.close, 1545.000);
+        assert_eq!(bar.high, 1546.000);
+        assert_eq!(bar.low, 1529.000);
+        assert_eq!(bar.volume, 908_591);
+        assert_eq!(bar.turnover, 1_399_422_910.0);
+
+        assert!(parse_today_bar_line(line, "2026-12-31").is_none());
+        let stale = line.replace("2026-12-30", "2026-12-29");
+        assert!(parse_today_bar_line(&stale, "2026-12-30").is_none());
+        let zero = line.replace("1531.880", "0.000");
+        assert!(parse_today_bar_line(&zero, "2026-12-30").is_none());
     }
 }

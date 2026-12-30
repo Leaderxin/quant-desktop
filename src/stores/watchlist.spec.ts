@@ -26,6 +26,8 @@ function item(id: number, code: string, over: Partial<WatchItem> = {}): WatchIte
     added_at: '2026-01-01T00:00:00',
     ticker_enabled: true,
     ticker_order: 0,
+    cost_price: null,
+    shares: null,
     ...over,
   };
 }
@@ -194,6 +196,48 @@ describe('IPC 参数拼写', () => {
       watchId: 1,
       groupIds: [1, 2],
     });
+  });
+
+  it('setHolding 传 watchId + costPrice + shares 并重拉快照', async () => {
+    const store = await load(snapshot([item(1, 'a')], [group(1, '自选股', [1])]));
+    invokeMock.mockResolvedValueOnce(undefined);
+    invokeMock.mockResolvedValueOnce(
+      snapshot([item(1, 'a', { cost_price: 12.34, shares: 100 })], [group(1, '自选股', [1])]),
+    );
+
+    await store.setHolding(1, 12.34, 100);
+    expect(invokeMock).toHaveBeenCalledWith('set_watch_holding', {
+      watchId: 1,
+      costPrice: 12.34,
+      shares: 100,
+    });
+    expect(store.items[0].cost_price).toBe(12.34);
+    expect(store.items[0].shares).toBe(100);
+  });
+
+  it('setHolding(null, null) 清除持仓', async () => {
+    const store = await load(
+      snapshot([item(1, 'a', { cost_price: 10, shares: 100 })], [group(1, '自选股', [1])]),
+    );
+    invokeMock.mockResolvedValueOnce(undefined);
+    invokeMock.mockResolvedValueOnce(snapshot([item(1, 'a')], [group(1, '自选股', [1])]));
+
+    await store.setHolding(1, null, null);
+    expect(invokeMock).toHaveBeenCalledWith('set_watch_holding', {
+      watchId: 1,
+      costPrice: null,
+      shares: null,
+    });
+    expect(store.items[0].cost_price).toBeNull();
+    expect(store.items[0].shares).toBeNull();
+  });
+
+  it('setHolding 失败时抛出且不把整张表置为错误态（由弹框就地提示）', async () => {
+    const store = await load(snapshot([item(1, 'a')], [group(1, '自选股', [1])]));
+    invokeMock.mockRejectedValueOnce(new Error('成本价必须大于 0'));
+
+    await expect(store.setHolding(1, -1, 100)).rejects.toThrow('成本价必须大于 0');
+    expect(store.error).toBeNull();
   });
 
   it('reorderTicker 传 ids', async () => {

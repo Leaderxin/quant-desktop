@@ -115,7 +115,12 @@ export function useChartCore(options: {
       candle: {
         type: 'area',
         bar: { upColor: c.up, downColor: c.down, upBorderColor: c.up, downBorderColor: c.down, upWickColor: c.up, downWickColor: c.down, noChangeColor: c.noChange, noChangeBorderColor: c.noChange, noChangeWickColor: c.noChange, compareRule: 'previous_close' },
-        area: { lineSize: 1.5, lineColor: '#58a6ff' },
+        // klinecharts 的 candle.type='area' 默认开启末尾点的无限涟漪动画
+        // （point.animation 默认 true、Animation iterationCount: Infinity），
+        // 每帧都会 updatePane 重绘整张画布。分时图一直用 area，Linux/WebKitGTK
+        // 下会持续 60fps 重绘并把 GPU 占用拉满（甚至窗口失焦时也不停），
+        // 所以保留静态端点标记但关掉动画。K 线随后会切回 candle_solid，不受影响。
+        area: { lineSize: 1.5, lineColor: '#58a6ff', point: { show: true, animation: false, color: '#58a6ff' } },
         tooltip: {
           // 均价并入蜡烛 tooltip 的同一行（放在「量」后面），不再让均价指标单独占一行。
           // 指标自身的那行图例在 useMinuteChart 里通过「空短名 + 无 title 的 figure」关掉。
